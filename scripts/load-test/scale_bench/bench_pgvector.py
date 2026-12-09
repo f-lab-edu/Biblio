@@ -10,13 +10,13 @@ import statistics
 import sys
 import time
 import uuid
-from pathlib import Path
+from bench_paths import artifact_dir
 
 import numpy as np
 import psycopg
 import pyarrow.parquet as pq
 
-DSN, DATA, OUT = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+DSN, DATA, OUT = sys.argv[1], artifact_dir(sys.argv[2]), artifact_dir(sys.argv[3])
 STAGES = [int(s) for s in os.environ.get("BENCH_STAGES", "10000,30000,90000").split(",")]
 TOP_K = 20  # search-service SEARCH_TOP_K 기본값
 INDEX_NAME = "bench-bge-m3"

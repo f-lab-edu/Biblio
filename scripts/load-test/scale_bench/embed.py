@@ -1,10 +1,10 @@
 """chunks/queries를 BGE-M3로 임베딩한다. 5,000개 단위로 저장해 중단돼도 이어서 돈다."""
 import json, sys, time
-from pathlib import Path
+from bench_paths import artifact_dir
 import numpy as np, pyarrow.parquet as pq, torch
 from FlagEmbedding import BGEM3FlagModel
 
-DATA, OUT = Path(sys.argv[1]), Path(sys.argv[2]); LIMIT = int(sys.argv[3]) if len(sys.argv) > 3 else None
+DATA, OUT = artifact_dir(sys.argv[1]), artifact_dir(sys.argv[2]); LIMIT = int(sys.argv[3]) if len(sys.argv) > 3 else None
 DOC_MAX_LEN, QUERY_MAX_LEN, BATCH, SHARD = 1024, 512, 16, 5000
 shard_dir = OUT / "emb_shards"; shard_dir.mkdir(parents=True, exist_ok=True)
 model = BGEM3FlagModel("BAAI/bge-m3", use_fp16=True, devices=["cuda:0"])

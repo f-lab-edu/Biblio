@@ -3,10 +3,10 @@
 준비된 문장의 계획 재사용을 막으려고 prepare_threshold=None으로 연결하고, 설정마다 새 연결을 쓴다.
 """
 import json, statistics, sys, time
-from pathlib import Path
+from bench_paths import artifact_dir
 import numpy as np, psycopg
 
-DSN, DATA, OUT = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+DSN, DATA, OUT = sys.argv[1], artifact_dir(sys.argv[2]), artifact_dir(sys.argv[3])
 SQL = """SELECT chunk_id FROM vector_index_entry
          WHERE project_id = %(pid)s AND index_name = 'bench-bge-m3'
          ORDER BY (embedding_vector::vector(1024)) <=> CAST(%(q)s AS vector(1024)) LIMIT 20"""

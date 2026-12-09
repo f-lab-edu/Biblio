@@ -11,6 +11,7 @@ GCP 부하 테스트 도구(`runner.py`)와 무관하게 단독으로 돈다.
 | `hnsw_forced_90k.py` | 9만 단계 HNSW를 준비된 문장 없이, 설정마다 새 연결로 다시 잰다 |
 | `check_generic_plan.py` | 준비된 문장의 일반 계획이 결과에 영향을 주는지 확인한다 |
 | `make_dryrun.py` | 소량 데이터로 시험 실행용 입력을 만든다 |
+| `bench_paths.py` | 입력·출력 경로를 `artifacts/load-tests/` 아래로 제한한다. 밖의 경로를 주면 실행을 멈춘다 |
 
 ## 실행 순서
 

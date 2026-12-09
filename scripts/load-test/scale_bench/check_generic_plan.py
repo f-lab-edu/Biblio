@@ -1,9 +1,9 @@
 """9만 개에서 준비된 문장(generic plan) 전환이 HNSW 사용을 막는지 확인한다."""
 import json, statistics, sys, time
-from pathlib import Path
+from bench_paths import artifact_dir
 import numpy as np, psycopg
 
-DSN, DATA, OUT = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+DSN, DATA, OUT = sys.argv[1], artifact_dir(sys.argv[2]), artifact_dir(sys.argv[3])
 SQL = """SELECT chunk_id FROM vector_index_entry
          WHERE project_id = %(project_id)s AND index_name = 'bench-bge-m3'
          ORDER BY (embedding_vector::vector(1024)) <=> CAST(%(q)s AS vector(1024)) LIMIT 20"""
