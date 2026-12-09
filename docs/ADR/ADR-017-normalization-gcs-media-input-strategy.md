@@ -158,4 +158,4 @@ ffmpeg에는 로컬 HTTP URL을 제공하고, Worker가 GCS Range 요청과 제�
 * [Cloud Storage signed URL](https://docs.cloud.google.com/storage/docs/access-control/signed-urls)
 * [Cloud Storage V4 signed URL 생성](https://docs.cloud.google.com/storage/docs/access-control/signing-urls-with-helpers)
 * [FFmpeg HTTP 프로토콜과 seekable 설정](https://ffmpeg.org/ffmpeg-protocols.html)
-* [영상 파이프라인 작업 단위 리팩토링 설계](../계획%20파일들/2026-08-17-영상-파이프라인-작업단위-리팩토링-설계.md)
+* [영상 파이프라인 작업 단위 리팩토링 설계](../design/video-pipeline-refactor/2026-08-17-영상-파이프라인-작업단위-리팩토링-설계.md)
