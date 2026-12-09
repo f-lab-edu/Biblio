@@ -14,6 +14,7 @@
 - `search_embedding/`: 검색 임베딩 session과 target probe
 - `batch_embedding/`: 배치 임베딩 session, target probe, fixture 도구
 - `video_pipeline/`: 영상 fixture 검증, 가변 시나리오, 동시 complete 요청과 결과 저장
+- `scale_bench/`: 로컬 pgvector 규모 측정(2026-12). 위 실행 기반을 쓰지 않는 단독 스크립트다
 - `tests/common`, `tests/search`, `tests/batch`, `tests/video`: 책임별 단위 테스트
 
 ## 새 테스트 유형 추가
