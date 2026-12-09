@@ -28,7 +28,7 @@ services/
 └── managed-embedding-endpoint/
 
 docs/
-└── ...
+└── README.md            — 문서 지도 (어떤 문서가 어느 폴더에 있는지)
 
 .github/
 └── workflows/
