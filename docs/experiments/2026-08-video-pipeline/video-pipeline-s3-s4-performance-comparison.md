@@ -2,7 +2,7 @@
 
 - 작성 기준일: 2026-08-26
 - 계산 스크립트: `scripts/load-test/analyze_video_pipeline_comparison.py`
-- 기계 판독 결과: `docs/테스트결과 분석/video-pipeline-s3-s4-metrics.json` (아래에서 `metrics.json`으로 줄여 부른다)
+- 기계 판독 결과: `docs/experiments/2026-08-video-pipeline/video-pipeline-s3-s4-metrics.json` (아래에서 `metrics.json`으로 줄여 부른다)
 - 계산식 버전: `video-pipeline-s3-s4-comparison/1.0.0`
 - 이 보고서의 모든 수치는 원본 산출물에서 다시 계산했다. 이전 대화나 개발로그의 수치를 옮겨 적지 않았다.
 
@@ -920,11 +920,11 @@ percentile은 선형 보간(numpy `linear`, R type 7)이다. 누락값은 0으�
 ```bash
 # 주 비교 4개 실행
 python3 scripts/load-test/analyze_video_pipeline_comparison.py
-# 기본 출력: docs/테스트결과 분석/video-pipeline-s3-s4-metrics.json
+# 기본 출력: docs/experiments/2026-08-video-pipeline/video-pipeline-s3-s4-metrics.json
 
 # 4.7의 보조 근거(중간 설정 S3)까지 포함
 python3 scripts/load-test/analyze_video_pipeline_comparison.py \
-  --include-supplementary --out "docs/테스트결과 분석/metrics-with-supplementary.json"
+  --include-supplementary --out "docs/experiments/2026-08-video-pipeline/metrics-with-supplementary.json"
 ```
 
 계산 스크립트는 다른 부하 테스트 도구와 함께 `scripts/load-test/`에 둔다. 원본 산출물은 `artifacts/load-tests/video-pipeline/`에 그대로 있고 이 스크립트는 읽기만 한다.

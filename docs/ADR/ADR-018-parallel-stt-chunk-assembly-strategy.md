@@ -148,4 +148,4 @@ part 결과는 도착 순서와 무관하게 저장하고, `next_part_index`부�
 
 * [ADR-003 chunking-strategy](ADR-003-chunking-strategy.md)
 * [ADR-017 Normalization의 GCS 원본 영상 입력 방식](ADR-017-normalization-gcs-media-input-strategy.md)
-* [영상 파이프라인 작업 단위 리팩토링 설계](../계획%20파일들/2026-08-17-영상-파이프라인-작업단위-리팩토링-설계.md)
+* [영상 파이프라인 작업 단위 리팩토링 설계](../design/video-pipeline-refactor/2026-08-17-영상-파이프라인-작업단위-리팩토링-설계.md)

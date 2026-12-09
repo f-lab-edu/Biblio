@@ -23,7 +23,7 @@ percentile 정의
 ------
     python3 scripts/load-test/analyze_video_pipeline_comparison.py \
         [--artifact-root artifacts/load-tests/video-pipeline] \
-        [--out "docs/테스트결과 분석/video-pipeline-s3-s4-metrics.json"]
+        [--out "docs/experiments/2026-08-video-pipeline/video-pipeline-s3-s4-metrics.json"]
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ DEFAULT_ARTIFACT_ROOT = "artifacts/load-tests/video-pipeline"
 
 # 보고서와 같은 폴더에 둔다. `artifacts/load-tests/`는 .gitignore 대상이라
 # 그쪽에 두면 버전 관리에서 빠진다.
-DEFAULT_METRICS_OUT = "docs/테스트결과 분석/video-pipeline-s3-s4-metrics.json"
+DEFAULT_METRICS_OUT = "docs/experiments/2026-08-video-pipeline/video-pipeline-s3-s4-metrics.json"
 
 # 비교 대상 실행 4개. 키는 보고서에서 쓰는 이름이다.
 RUN_DIRS: dict[str, str] = {
