@@ -1,0 +1,3231 @@
+[
+ {
+  "qid": "q001",
+  "type": "content",
+  "query": "실제 벨로키랍토르의 몸길이와 몸무게는 어느 정도였나",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "qSzQpLqRPj0",
+    "video_id": "7229ffde-67c0-4980-bb30-4dcae790ad53",
+    "start_ms": 48440,
+    "end_ms": 55400
+   }
+  ],
+  "evidence": "진짜 랩터의 몸 길이는 1.8에서 2.1m, 몸무게는 15에서 25kg 정도로 추정하고 있습니다"
+ },
+ {
+  "qid": "q002",
+  "type": "proper",
+  "query": "쥬라기 공원 원작 소설에 나온 공룡이 원래 Deinonychus였던 이유",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "qSzQpLqRPj0",
+    "video_id": "7229ffde-67c0-4980-bb30-4dcae790ad53",
+    "start_ms": 111080,
+    "end_ms": 141000
+   }
+  ],
+  "evidence": "그레고리 폴이 1988년에 집필한 세계의 육식 공룡들이라는 책을 참고했는데"
+ },
+ {
+  "qid": "q003",
+  "type": "content",
+  "query": "벨로키랍토르 팔뼈에서 발견된 깃혹은 무엇의 증거인가",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "qSzQpLqRPj0",
+    "video_id": "7229ffde-67c0-4980-bb30-4dcae790ad53",
+    "start_ms": 238280,
+    "end_ms": 262000
+   }
+  ],
+  "evidence": "2007년 벨로키랍토르의 팔 뼈에서 깃털의 증거가 되는 명확한 흔적이 발견됩니다"
+ },
+ {
+  "qid": "q004",
+  "type": "paraphrase",
+  "query": "작은 육식 공룡이 손잡이를 돌려 출입구를 열 수 없는 신체 구조상 이유",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "qSzQpLqRPj0",
+    "video_id": "7229ffde-67c0-4980-bb30-4dcae790ad53",
+    "start_ms": 294000,
+    "end_ms": 313000
+   }
+  ],
+  "query_before": "영화처럼 랩터가 앞발로 문을 여는 게 왜 불가능한가",
+  "evidence": "엄밀히 말하면 영화에서 나온 앞발로 문 열기는 불가능하다고 볼 수 있죠"
+ },
+ {
+  "qid": "q005",
+  "type": "content",
+  "query": "데이노니코스 이빨 탄소 동위원소 분석으로 무리 생활에 대해 알게 된 것",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "qSzQpLqRPj0",
+    "video_id": "7229ffde-67c0-4980-bb30-4dcae790ad53",
+    "start_ms": 565160,
+    "end_ms": 590000
+   }
+  ],
+  "evidence": "성체와 새끼 데이노니코스의 먹이가 달랐다는 결과가 나왔습니다"
+ },
+ {
+  "qid": "q006",
+  "type": "content",
+  "query": "로봇 다리로 랩터 발톱 위력을 실험한 다큐멘터리 결과",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "qSzQpLqRPj0",
+    "video_id": "7229ffde-67c0-4980-bb30-4dcae790ad53",
+    "start_ms": 673560,
+    "end_ms": 691320
+   }
+  ],
+  "evidence": "발톱은 먹잇감에 깊게 박히기만 했을 뿐 이를 가르지는 못했습니다"
+ },
+ {
+  "qid": "q007",
+  "type": "paraphrase",
+  "query": "작은 육식 공룡이 사냥 대신 남은 시체를 뒤졌음을 보여 주는 발굴 증거",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "qSzQpLqRPj0",
+    "video_id": "7229ffde-67c0-4980-bb30-4dcae790ad53",
+    "start_ms": 865080,
+    "end_ms": 890000
+   }
+  ],
+  "query_before": "벨로키랍토르가 죽은 동물을 주워 먹었다는 근거",
+  "evidence": "프로토케라톱스 턱뼈 화석 바로 옆에서 벨로키랍토르의 빠진 이빨 화석이 발견됐습니다"
+ },
+ {
+  "qid": "q008",
+  "type": "content",
+  "query": "버핏이 주주총회에서 지옥으로 가는 통화라고 말한 발언의 의미",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "2jiuLmH7BOA",
+    "video_id": "504f0e89-9044-4bcf-a93e-409b52a3be2d",
+    "start_ms": 31280,
+    "end_ms": 45000
+   }
+  ],
+  "evidence": "지옥으로 가는 통화로 표시된 자산에는 아마도 누구도 투자하지 않을 것이다"
+ },
+ {
+  "qid": "q009",
+  "type": "content",
+  "query": "버핏이 달러 가치 훼손을 걱정한 네 가지 원인",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "2jiuLmH7BOA",
+    "video_id": "504f0e89-9044-4bcf-a93e-409b52a3be2d",
+    "start_ms": 246520,
+    "end_ms": 251440
+   }
+  ],
+  "evidence": "첫 번째는 뭐냐? 미국의 재정 적자가 지금 지속 불가능하다는 거예요"
+ },
+ {
+  "qid": "q010",
+  "type": "proper",
+  "query": "트럼프 행정부에서 혼자 달러 강세를 주장한 재무부 장관",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "2jiuLmH7BOA",
+    "video_id": "504f0e89-9044-4bcf-a93e-409b52a3be2d",
+    "start_ms": 381600,
+    "end_ms": 386880
+   }
+  ],
+  "evidence": "스콧 베센트 재무부 장관인데 달러 약세파, 숫자가 일단 많잖아요"
+ },
+ {
+  "qid": "q011",
+  "type": "content",
+  "query": "트럼프가 상호 관세를 90일 유예한 이유로 국채 시장을 언급한 발언",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "2jiuLmH7BOA",
+    "video_id": "504f0e89-9044-4bcf-a93e-409b52a3be2d",
+    "start_ms": 497400,
+    "end_ms": 516000
+   }
+  ],
+  "evidence": "국채 시장이 정말 까다롭더라. 사람들이 겁을 먹었고"
+ },
+ {
+  "qid": "q012",
+  "type": "content",
+  "query": "5월 5일 휴일에 원달러 환율이 100원 떨어진 이유",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "2jiuLmH7BOA",
+    "video_id": "504f0e89-9044-4bcf-a93e-409b52a3be2d",
+    "start_ms": 800040,
+    "end_ms": 810440
+   }
+  ],
+  "evidence": "알고 봤더니 5월 5일에 한미 환율 협상이 있었다. 이게 5월 14일 자 보도에 나왔습니다"
+ },
+ {
+  "qid": "q013",
+  "type": "paraphrase",
+  "query": "한국 정부 관계자가 외신에 환율 협상을 제보한 게 왜 문제인가",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "2jiuLmH7BOA",
+    "video_id": "504f0e89-9044-4bcf-a93e-409b52a3be2d",
+    "start_ms": 1007800,
+    "end_ms": 1015600
+   }
+  ],
+  "evidence": "한국 언론도 아니고 외국 언론에다가 이런 중대한 국가 기밀을 먼저 알려줬어요"
+ },
+ {
+  "qid": "q014",
+  "type": "proper",
+  "query": "달러 인덱스는 무엇을 기준으로 한 지표인가",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "2jiuLmH7BOA",
+    "video_id": "504f0e89-9044-4bcf-a93e-409b52a3be2d",
+    "start_ms": 656080,
+    "end_ms": 661040
+   }
+  ],
+  "evidence": "달러 인덱스라는 건 여섯 개 주요 통화 대비 달러 가치를 나타낸 거예요"
+ },
+ {
+  "qid": "q015",
+  "type": "content",
+  "query": "은하 중심 블랙홀 질량과 은하 질량이 비례한다는 관계",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "7R7MTHk8M8M",
+    "video_id": "d04f590e-1cda-4f74-869a-fd29aad7d3f1",
+    "start_ms": 21600,
+    "end_ms": 24960
+   }
+  ],
+  "evidence": "블랙홀의 질량은 은하의 질량에 비례한다는 거예요"
+ },
+ {
+  "qid": "q016",
+  "type": "content",
+  "query": "가벼운 씨앗 시나리오로 초기 우주 거대 블랙홀을 설명할 수 없는 이유",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "7R7MTHk8M8M",
+    "video_id": "d04f590e-1cda-4f74-869a-fd29aad7d3f1",
+    "start_ms": 252040,
+    "end_ms": 264000
+   }
+  ],
+  "evidence": "그 짧은 시간에 블랙홀이 수십억 배까지 크는 건 거의 불가능하거든요"
+ },
+ {
+  "qid": "q017",
+  "type": "proper",
+  "query": "A2744 QSO1은 지구에서 얼마나 떨어져 있나",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "7R7MTHk8M8M",
+    "video_id": "d04f590e-1cda-4f74-869a-fd29aad7d3f1",
+    "start_ms": 336960,
+    "end_ms": 340800
+   }
+  ],
+  "evidence": "QSO 1은 지구에서 약 130억 광년 떨어져 있습니다"
+ },
+ {
+  "qid": "q018",
+  "type": "proper",
+  "query": "제임스 웹이 발견한 리틀 레드 닷의 정체",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "7R7MTHk8M8M",
+    "video_id": "d04f590e-1cda-4f74-869a-fd29aad7d3f1",
+    "start_ms": 415360,
+    "end_ms": 418480
+   }
+  ],
+  "evidence": "이 작은 붉은 점 속에는 블랙홀 있었던 거예요"
+ },
+ {
+  "qid": "q019",
+  "type": "paraphrase",
+  "query": "주변을 감싼 별 무리가 거의 없이 홀로 발견된 초기 우주 거대 천체",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "7R7MTHk8M8M",
+    "video_id": "d04f590e-1cda-4f74-869a-fd29aad7d3f1",
+    "start_ms": 498000,
+    "end_ms": 513000
+   }
+  ],
+  "query_before": "가장 벌거벗은 블랙홀이라는 별명이 붙은 이유",
+  "evidence": "근데 QSO 1 블랙홀은 그 옷이 거의 없어요"
+ },
+ {
+  "qid": "q020",
+  "type": "content",
+  "query": "QSO1 주변 가스에 금속이 거의 없다는 것이 의미하는 것",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "7R7MTHk8M8M",
+    "video_id": "d04f590e-1cda-4f74-869a-fd29aad7d3f1",
+    "start_ms": 549200,
+    "end_ms": 551560
+   }
+  ],
+  "evidence": "별이 제대로 살다 간 흔적이 없는 거예요"
+ },
+ {
+  "qid": "q021",
+  "type": "content",
+  "query": "QSO1이 원시 블랙홀로 보기 어려운 이유",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "7R7MTHk8M8M",
+    "video_id": "d04f590e-1cda-4f74-869a-fd29aad7d3f1",
+    "start_ms": 612000,
+    "end_ms": 616440
+   }
+  ],
+  "evidence": "이렇게까지 질량이 큰 건 원시 블랙홀로는 설명하기가 어렵습니다"
+ },
+ {
+  "qid": "q022",
+  "type": "content",
+  "query": "양자라는 단어의 뜻은 무엇인가",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "l28wWgyXof4",
+    "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+    "start_ms": 158000,
+    "end_ms": 169800
+   },
+   {
+    "v": "2OC9dAA7sXc",
+    "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+    "start_ms": 46000,
+    "end_ms": 64200
+   }
+  ],
+  "evidence": "양자 하면 말 그대로 양의 기본 단위 양의 덩어리라는 뜻이에요"
+ },
+ {
+  "qid": "q023",
+  "type": "content",
+  "query": "빨간 레이저는 아무리 세도 전자가 안 나오는 광전 효과",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "l28wWgyXof4",
+    "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+    "start_ms": 337800,
+    "end_ms": 360000
+   },
+   {
+    "v": "2OC9dAA7sXc",
+    "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+    "start_ms": 942000,
+    "end_ms": 965600
+   }
+  ],
+  "evidence": "빨간색 레이저는 아무리 강한 레이저를 가지고 와도 전자가 안 나와요"
+ },
+ {
+  "qid": "q024",
+  "type": "paraphrase",
+  "query": "주변 잡음을 반대 위상 음파로 상쇄하는 헤드폰 원리",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "l28wWgyXof4",
+    "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+    "start_ms": 482000,
+    "end_ms": 496200
+   }
+  ],
+  "query_before": "노이즈 캔슬링 이어폰이 소리를 지우는 원리",
+  "evidence": "외부 소리가 간섭 현상으로 차단이 되는 거죠"
+ },
+ {
+  "qid": "q025",
+  "type": "content",
+  "query": "쌀 한 톨의 물질파 파장을 계산하면 얼마나 작은가",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "l28wWgyXof4",
+    "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+    "start_ms": 707320,
+    "end_ms": 711600
+   }
+  ],
+  "evidence": "그랬더니 10의 마이너스 25승 정도의 미터"
+ },
+ {
+  "qid": "q026",
+  "type": "content",
+  "query": "GPS 위치 측정에 원자 시계가 필요한 이유",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "l28wWgyXof4",
+    "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+    "start_ms": 1064280,
+    "end_ms": 1080000
+   }
+  ],
+  "evidence": "이미 GPS마다 원자 시계가 이미 다 탑재가 되어 있는 거예요"
+ },
+ {
+  "qid": "q027",
+  "type": "proper",
+  "query": "2022년 노벨 물리학상을 받은 양자 얽힘 실험 수상자",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "l28wWgyXof4",
+    "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+    "start_ms": 1441920,
+    "end_ms": 1447280
+   }
+  ],
+  "evidence": "맨 왼쪽에 알랑 아스페, 가운데가 존 클라우저, 맨 오른쪽이 안톤 차일링거"
+ },
+ {
+  "qid": "q028",
+  "type": "paraphrase",
+  "query": "중앙처리장치, 그래픽 칩, 양자 기계를 학자 한 명과 어린이 무리에 견준 예",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "l28wWgyXof4",
+    "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+    "start_ms": 1563000,
+    "end_ms": 1594000
+   }
+  ],
+  "query_before": "CPU GPU 양자컴퓨터를 교수와 초등학생에 비유한 설명",
+  "evidence": "양자 컴퓨터는 그게 10명이면 돼요"
+ },
+ {
+  "qid": "q029",
+  "type": "content",
+  "query": "양자 컴퓨터가 같은 계산을 여러 번 반복해야 하는 이유",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "l28wWgyXof4",
+    "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+    "start_ms": 1644000,
+    "end_ms": 1676700
+   }
+  ],
+  "evidence": "그래서 양자 컴퓨터는 필연적으로 여러 번 계산해야 돼요"
+ },
+ {
+  "qid": "q030",
+  "type": "paraphrase",
+  "query": "AI가 외운 것만으로 답하다 엉뚱한 말을 만들어 내는 현상을 부엌 일에 빗댄 설명",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "0RCkKrm8Hgw",
+    "video_id": "08756e31-bb45-4d6f-8a85-09b983e5160c",
+    "start_ms": 40400,
+    "end_ms": 57000
+   }
+  ],
+  "query_before": "레시피 없이 기억으로 요리하는 요리사에 LLM을 비유한 설명",
+  "evidence": "첫 번째 요리사는 레시피 없이 기억만으로 요리하는 사람이에요"
+ },
+ {
+  "qid": "q031",
+  "type": "content",
+  "query": "RAG를 쓰면 환각이 완전히 없어지나",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "0RCkKrm8Hgw",
+    "video_id": "08756e31-bb45-4d6f-8a85-09b983e5160c",
+    "start_ms": 137400,
+    "end_ms": 140680
+   }
+  ],
+  "stt_error": true,
+  "evidence": "렉이 환각을 완전히 없애 주는 건 아닙니다"
+ },
+ {
+  "qid": "q032",
+  "type": "paraphrase",
+  "query": "검색용 문서 단위를 얼마나 크게 잡아야 하는지 음식에 빗댄 설명",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "0RCkKrm8Hgw",
+    "video_id": "08756e31-bb45-4d6f-8a85-09b983e5160c",
+    "start_ms": 199000,
+    "end_ms": 220000
+   }
+  ],
+  "query_before": "청킹을 피자 자르기에 비유한 설명",
+  "evidence": "너무 잘게 자르면 토핑이 어디 갔는지 모르겠죠"
+ },
+ {
+  "qid": "q033",
+  "type": "content",
+  "query": "청킹할 때 앞뒤를 겹쳐 자르는 오버랩을 쓰는 이유",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "0RCkKrm8Hgw",
+    "video_id": "08756e31-bb45-4d6f-8a85-09b983e5160c",
+    "start_ms": 238000,
+    "end_ms": 256000
+   }
+  ],
+  "evidence": "나눌 때 앞뒤를 살짝 겹쳐서 자르는 거예요"
+ },
+ {
+  "qid": "q034",
+  "type": "content",
+  "query": "리랭킹이 저장된 벡터를 바꾸는 작업인지",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "0RCkKrm8Hgw",
+    "video_id": "08756e31-bb45-4d6f-8a85-09b983e5160c",
+    "start_ms": 453000,
+    "end_ms": 456280
+   }
+  ],
+  "evidence": "리랭킹은 저장된 벡터를 수정하는 게 아닙니다"
+ },
+ {
+  "qid": "q035",
+  "type": "content",
+  "query": "한국어 검색에서 하이브리드 검색이 특히 중요한 이유",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "0RCkKrm8Hgw",
+    "video_id": "08756e31-bb45-4d6f-8a85-09b983e5160c",
+    "start_ms": 508000,
+    "end_ms": 530000
+   }
+  ],
+  "evidence": "한글은 조사와 어미 변화가 심하잖아요"
+ },
+ {
+  "qid": "q036",
+  "type": "proper",
+  "query": "그래프 RAG는 일반 RAG와 무엇이 다른가",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "0RCkKrm8Hgw",
+    "video_id": "08756e31-bb45-4d6f-8a85-09b983e5160c",
+    "start_ms": 560440,
+    "end_ms": 573040
+   }
+  ],
+  "evidence": "그래프 레그는 문서 속에 사람, 조직, 사건 개념 같은 개체를 뽑아내고"
+ },
+ {
+  "qid": "q037",
+  "type": "paraphrase",
+  "query": "테이블 행이 키 값 차례대로 실제 저장되는 인덱스 방식",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "nZ9kvxwl3Kk",
+    "video_id": "c24932f0-efaf-4d41-814e-9c0165e4a4a2",
+    "start_ms": 66000,
+    "end_ms": 81000
+   }
+  ],
+  "query_before": "클러스터형 인덱스를 도서관 서가 순서에 비유한 설명",
+  "evidence": "책들이 고유한 ISBN 번호 순으로 선반에 물리적으로 정렬되어 있는 방식이죠"
+ },
+ {
+  "qid": "q038",
+  "type": "content",
+  "query": "MySQL과 PostgreSQL에서 보조 인덱스 리프 노드가 가리키는 포인터 차이",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "nZ9kvxwl3Kk",
+    "video_id": "c24932f0-efaf-4d41-814e-9c0165e4a4a2",
+    "start_ms": 152520,
+    "end_ms": 159240
+   }
+  ],
+  "evidence": "MySQL 에서는 이 포인터가 기본 키 값이고 포스트그레 SQL에서는 물리적 주소인 튜플 아이디입니다"
+ },
+ {
+  "qid": "q039",
+  "type": "content",
+  "query": "더블 룩업 때문에 B+트리를 두 번 탐색하는 과정",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "nZ9kvxwl3Kk",
+    "video_id": "c24932f0-efaf-4d41-814e-9c0165e4a4a2",
+    "start_ms": 196000,
+    "end_ms": 220600
+   }
+  ],
+  "evidence": "B-플러스 트리를 두 번 탐색해야 하므로 비용이 두 배로 드는 셈입니다"
+ },
+ {
+  "qid": "q040",
+  "type": "proper",
+  "query": "커버링 인덱스란 무엇인가",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "nZ9kvxwl3Kk",
+    "video_id": "c24932f0-efaf-4d41-814e-9c0165e4a4a2",
+    "start_ms": 268480,
+    "end_ms": 274240
+   }
+  ],
+  "evidence": "인덱스가 쿼리에 필요한 모든 컬럼을 커버하는 경우를 커버링 인덱스라고 부릅니다"
+ },
+ {
+  "qid": "q041",
+  "type": "content",
+  "query": "PostgreSQL HOT 최적화로 인덱스 갱신을 건너뛰는 조건",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "nZ9kvxwl3Kk",
+    "video_id": "c24932f0-efaf-4d41-814e-9c0165e4a4a2",
+    "start_ms": 348800,
+    "end_ms": 357440
+   }
+  ],
+  "evidence": "핫 최적화가 적용되면 인덱스 된 컬럼을 수정하지 않고 같은 페이지 내에 저장 가능한 경우"
+ },
+ {
+  "qid": "q042",
+  "type": "content",
+  "query": "이번 FOMC에서 기준금리를 얼마로 정했나",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "ThLhm_zJBnY",
+    "video_id": "ee818d86-5960-4e82-93b1-bcbf9790eadf",
+    "start_ms": 15120,
+    "end_ms": 20840
+   }
+  ],
+  "stt_error": true,
+  "evidence": "기준금리 25bp 인하한 3.5에서 3.75%로 결정을 했습니다"
+ },
+ {
+  "qid": "q043",
+  "type": "content",
+  "query": "연준이 GDP 성장률 전망을 2.3%로 올린 근거",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "ThLhm_zJBnY",
+    "video_id": "ee818d86-5960-4e82-93b1-bcbf9790eadf",
+    "start_ms": 164840,
+    "end_ms": 201200
+   }
+  ],
+  "evidence": "AI로 인한 생산성 향상을 고려했고"
+ },
+ {
+  "qid": "q044",
+  "type": "content",
+  "query": "연준 단기 국채 매입이 양적완화 시작인지",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "ThLhm_zJBnY",
+    "video_id": "ee818d86-5960-4e82-93b1-bcbf9790eadf",
+    "start_ms": 762000,
+    "end_ms": 768600
+   }
+  ],
+  "evidence": "그럼 이걸 QE 이거 시작됐다 이렇게 볼 수도 있나요? 아 그거는 아닙니다"
+ },
+ {
+  "qid": "q045",
+  "type": "content",
+  "query": "파월이 금리 인하로 주택 시장이 살아날지에 대해 한 답변",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "ThLhm_zJBnY",
+    "video_id": "ee818d86-5960-4e82-93b1-bcbf9790eadf",
+    "start_ms": 541160,
+    "end_ms": 546680
+   }
+  ],
+  "evidence": "주택 시장은 어려운 상황이고 25bp 금리 인하가 큰 영향이 있을지는 모르겠다"
+ },
+ {
+  "qid": "q046",
+  "type": "proper",
+  "query": "오라클 2026 회계연도 캡펙스 상향 규모",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "ThLhm_zJBnY",
+    "video_id": "ee818d86-5960-4e82-93b1-bcbf9790eadf",
+    "start_ms": 1013560,
+    "end_ms": 1078760
+   }
+  ],
+  "evidence": "35 빌리언 달러가 예정돼 있었는데 어 이를 15 빌리언 달러 상향 조정한 50 빌리언 달러"
+ },
+ {
+  "qid": "q047",
+  "type": "content",
+  "query": "오라클 클라우드 매출이 컨센서스를 밑돈 결과",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "ThLhm_zJBnY",
+    "video_id": "ee818d86-5960-4e82-93b1-bcbf9790eadf",
+    "start_ms": 1078760,
+    "end_ms": 1152560
+   }
+  ],
+  "evidence": "8.0 빌리언이 나오면서 시장 컨센서스를 어 하회를 했습니다"
+ },
+ {
+  "qid": "q048",
+  "type": "paraphrase",
+  "query": "Oracle 주당순이익 증가폭이 과장돼 보이는 원인",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "ThLhm_zJBnY",
+    "video_id": "ee818d86-5960-4e82-93b1-bcbf9790eadf",
+    "start_ms": 1236360,
+    "end_ms": 1275080
+   }
+  ],
+  "query_before": "오라클 EPS가 크게 늘어난 것처럼 보이는 이유",
+  "evidence": "일회성 이익이 상당히 반영됐다라고 보시면 될 것 같습니다"
+ },
+ {
+  "qid": "q049",
+  "type": "content",
+  "query": "뉴턴이 실제로 고민한 것은 사과가 아니라 무엇이었나",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "KPwqcNwU7r8",
+    "video_id": "059d76d8-0dca-44bf-b9ab-ae82219bc629",
+    "start_ms": 62280,
+    "end_ms": 73680
+   }
+  ],
+  "evidence": "하늘에 떠 있는 저 커다란 달은 대체 어떻게 두둥실 떠 있는 것일까"
+ },
+ {
+  "qid": "q050",
+  "type": "paraphrase",
+  "query": "위성이 계속 아래로 추락하면서도 바닥에 부딪히지 않고 도는 이유",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "KPwqcNwU7r8",
+    "video_id": "059d76d8-0dca-44bf-b9ab-ae82219bc629",
+    "start_ms": 316680,
+    "end_ms": 324880
+   }
+  ],
+  "query_before": "궤도 운동을 끝없는 자유 낙하로 설명하는 부분",
+  "evidence": "궤도 운동이라는 것은 바로 끝없이 이어지는 영원한 자유 낙하라고 볼 수 있습니다"
+ },
+ {
+  "qid": "q051",
+  "type": "proper",
+  "query": "MACHO가 암흑물질에서 차지하는 비율",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "KPwqcNwU7r8",
+    "video_id": "059d76d8-0dca-44bf-b9ab-ae82219bc629",
+    "start_ms": 542440,
+    "end_ms": 550720
+   }
+  ],
+  "evidence": "암흑물질 중에서 어 마초가 채울 수 있는 그 질량은 겨우 1에서 2%에 불과하죠"
+ },
+ {
+  "qid": "q052",
+  "type": "content",
+  "query": "인터스텔라 블랙홀 위아래에 빛 고리가 보이는 이유",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "KPwqcNwU7r8",
+    "video_id": "059d76d8-0dca-44bf-b9ab-ae82219bc629",
+    "start_ms": 733000,
+    "end_ms": 783000
+   }
+  ],
+  "evidence": "놀란 감독의 인터스텔라에 등장했던 그 블랙홀의 모습과 정확히 똑같습니다"
+ },
+ {
+  "qid": "q053",
+  "type": "content",
+  "query": "초신성 폭발은 별이 안에서 터지는 것인지",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "KPwqcNwU7r8",
+    "video_id": "059d76d8-0dca-44bf-b9ab-ae82219bc629",
+    "start_ms": 1095000,
+    "end_ms": 1104560
+   }
+  ],
+  "evidence": "한 번 붕괴했던 별이 그 반동으로 사방으로 물질을 튕겨 내보내는 과정"
+ },
+ {
+  "qid": "q054",
+  "type": "content",
+  "query": "중성자별 한 숟가락의 질량",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "KPwqcNwU7r8",
+    "video_id": "059d76d8-0dca-44bf-b9ab-ae82219bc629",
+    "start_ms": 1307760,
+    "end_ms": 1314800
+   }
+  ],
+  "evidence": "중성자 별에 가서 한 숟가락 별을 퍼 올린다면 그 한 숟가락의 질량만 10억 톤에 달해요"
+ },
+ {
+  "qid": "q055",
+  "type": "proper",
+  "query": "LIGO 중력파 검출기의 원리",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "KPwqcNwU7r8",
+    "video_id": "059d76d8-0dca-44bf-b9ab-ae82219bc629",
+    "start_ms": 1532280,
+    "end_ms": 1560000
+   }
+  ],
+  "evidence": "이 기다란 4km 길이를 따라서 양쪽 방향으로 레이저를 발사합니다"
+ },
+ {
+  "qid": "q056",
+  "type": "confusable",
+  "query": "항성 질량 블랙홀과 초대질량 블랙홀의 질량 차이",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "KPwqcNwU7r8",
+    "video_id": "059d76d8-0dca-44bf-b9ab-ae82219bc629",
+    "start_ms": 937000,
+    "end_ms": 973000
+   }
+  ],
+  "evidence": "이런 블랙홀은 보통 태양 질량의 수백만 배에서 수억 배에 이르는 훨씬 무거운 질량을 갖고 있죠"
+ },
+ {
+  "qid": "q057",
+  "type": "confusable",
+  "query": "블랙홀이 은하보다 먼저 생겼을 수 있다는 증거",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "7R7MTHk8M8M",
+    "video_id": "d04f590e-1cda-4f74-869a-fd29aad7d3f1",
+    "start_ms": 552000,
+    "end_ms": 567640
+   }
+  ],
+  "evidence": "이것은 어쩌면 별보다도 은하보다도 블랙홀이 먼저 탄생했을 수도 있다라는 증거인 겁니다"
+ },
+ {
+  "qid": "q058",
+  "type": "content",
+  "query": "북한이 6.25 남침 때 세운 3단계 작전 계획",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "OcCo1gzU1bU",
+    "video_id": "0c9dc3c3-3376-472e-801a-392506d9feaf",
+    "start_ms": 192700,
+    "end_ms": 207000
+   }
+  ],
+  "evidence": "1단계로 개전 3일 만에 한국군 주력을 모조리 섬멸하고 서울을 점령한다"
+ },
+ {
+  "qid": "q059",
+  "type": "proper",
+  "query": "애치슨 라인 발표가 김일성에게 준 영향",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "OcCo1gzU1bU",
+    "video_id": "0c9dc3c3-3376-472e-801a-392506d9feaf",
+    "start_ms": 100200,
+    "end_ms": 130000
+   }
+  ],
+  "evidence": "미국 국무장관 딘 애치슨이 이른바 애치슨 라인을 발표했는데"
+ },
+ {
+  "qid": "q060",
+  "type": "content",
+  "query": "북한 2군단이 수원을 노린 이유",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "OcCo1gzU1bU",
+    "video_id": "0c9dc3c3-3376-472e-801a-392506d9feaf",
+    "start_ms": 267000,
+    "end_ms": 281000
+   }
+  ],
+  "evidence": "그들의 집결지가 바로 수원이었죠"
+ },
+ {
+  "qid": "q061",
+  "type": "proper",
+  "query": "춘천 옥산포에서 자주포를 파괴한 심일 소위",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "OcCo1gzU1bU",
+    "video_id": "0c9dc3c3-3376-472e-801a-392506d9feaf",
+    "start_ms": 386000,
+    "end_ms": 397480
+   }
+  ],
+  "evidence": "국군 6사단 대전차포 중대 심일 소위가 이들을 반드시 막아야 한다는 걸 간파하고"
+ },
+ {
+  "qid": "q062",
+  "type": "paraphrase",
+  "query": "6.25 때 북한이 국군 방어가 두터운 곳에 주력을 퍼부은 판단 착오",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "OcCo1gzU1bU",
+    "video_id": "0c9dc3c3-3376-472e-801a-392506d9feaf",
+    "start_ms": 483000,
+    "end_ms": 489400
+   }
+  ],
+  "query_before": "북한군이 강한 곳을 강하게 치고 약한 곳을 약하게 친 실수",
+  "evidence": "강한 데를 강하게 치고 약한 데를 약하게 쳤습니다"
+ },
+ {
+  "qid": "q063",
+  "type": "content",
+  "query": "김일성이 서울 진입 전차의 한강교 점령 임무를 바꾼 이유",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "OcCo1gzU1bU",
+    "video_id": "0c9dc3c3-3376-472e-801a-392506d9feaf",
+    "start_ms": 661400,
+    "end_ms": 693000
+   }
+  ],
+  "evidence": "한강 진입 직전 105 전차 여단의 임무를 갑자기 바꿔서"
+ },
+ {
+  "qid": "q064",
+  "type": "content",
+  "query": "북한이 소련에서 지원받은 T-34 전차 수",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "OcCo1gzU1bU",
+    "video_id": "0c9dc3c3-3376-472e-801a-392506d9feaf",
+    "start_ms": 20240,
+    "end_ms": 28920
+   }
+  ],
+  "evidence": "북한에게 소련제 T-34 전차를 242대나 지원해 줬죠"
+ },
+ {
+  "qid": "q065",
+  "type": "content",
+  "query": "원달러 환율이 1480원대까지 오른 펀더멘털 요인",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "HLyj_J9YJDU",
+    "video_id": "42c854c9-206b-4fc7-bb73-4ae8f6083b9c",
+    "start_ms": 40600,
+    "end_ms": 77000
+   }
+  ],
+  "evidence": "미국 경제가 한국 경제보다 워낙 좋답니다"
+ },
+ {
+  "qid": "q066",
+  "type": "content",
+  "query": "엔캐리 트레이드 청산이 원화 가치에 미치는 영향",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "HLyj_J9YJDU",
+    "video_id": "42c854c9-206b-4fc7-bb73-4ae8f6083b9c",
+    "start_ms": 214960,
+    "end_ms": 230000
+   }
+  ],
+  "evidence": "엔캐리 트레이드가 청산되기 시작한다면 원화와 엔화가 동조화됩니다"
+ },
+ {
+  "qid": "q067",
+  "type": "proper",
+  "query": "서울대 국제금융론 환율 예측 과제 결과",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "HLyj_J9YJDU",
+    "video_id": "42c854c9-206b-4fc7-bb73-4ae8f6083b9c",
+    "start_ms": 295600,
+    "end_ms": 330000
+   }
+  ],
+  "evidence": "제출한 환율 전망의 평균은 1,402원"
+ },
+ {
+  "qid": "q068",
+  "type": "paraphrase",
+  "query": "국제 유가는 내렸는데 휘발유 값은 오른 이유",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "HLyj_J9YJDU",
+    "video_id": "42c854c9-206b-4fc7-bb73-4ae8f6083b9c",
+    "start_ms": 478800,
+    "end_ms": 495000
+   }
+  ],
+  "evidence": "글로벌 기름값이 연초 대비 20% 넘게 내렸습니다. 근데 휘발유 가격은 오히려 올랐어요"
+ },
+ {
+  "qid": "q069",
+  "type": "content",
+  "query": "11월 수입 물가 상승률",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "HLyj_J9YJDU",
+    "video_id": "42c854c9-206b-4fc7-bb73-4ae8f6083b9c",
+    "start_ms": 526400,
+    "end_ms": 541600
+   }
+  ],
+  "evidence": "실제로 11월 수입 물가가 2.6% 뛰었어요"
+ },
+ {
+  "qid": "q070",
+  "type": "content",
+  "query": "쿠팡 영업정지가 현실적으로 어려운 이유",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "HLyj_J9YJDU",
+    "video_id": "42c854c9-206b-4fc7-bb73-4ae8f6083b9c",
+    "start_ms": 819920,
+    "end_ms": 824880
+   }
+  ],
+  "evidence": "영업정지를 명시한 법적 조항이 없습니다"
+ },
+ {
+  "qid": "q071",
+  "type": "confusable",
+  "query": "최근 원화 환율이 급등한 원인 분석",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "HLyj_J9YJDU",
+    "video_id": "42c854c9-206b-4fc7-bb73-4ae8f6083b9c",
+    "start_ms": 40600,
+    "end_ms": 137200
+   }
+  ],
+  "evidence": "서학 개미 국민연금 국내보다는 해외 투자가 더 많아지고 있다는 거"
+ },
+ {
+  "qid": "q072",
+  "type": "confusable",
+  "query": "한미 환율 협상 보도 뒤 환율이 급락한 일",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "2jiuLmH7BOA",
+    "video_id": "504f0e89-9044-4bcf-a93e-409b52a3be2d",
+    "start_ms": 844000,
+    "end_ms": 858000
+   }
+  ],
+  "evidence": "5월 14일 자에 로이터 통신의 기사가 난 거죠"
+ },
+ {
+  "qid": "q073",
+  "type": "content",
+  "query": "화웨이 트리플 폴더폰에 들어간 부품 국산화 수준",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "e9FyjaM0lLs",
+    "video_id": "d4b6bfa6-c739-48de-a120-26a51e45aec2",
+    "start_ms": 92200,
+    "end_ms": 99680
+   }
+  ],
+  "evidence": "요번에 나오는 트리플 폴더 폰에 보면 100% 중국 기술이거든요"
+ },
+ {
+  "qid": "q074",
+  "type": "proper",
+  "query": "H100 대신 중국에 판매된 H20 칩 성능",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "e9FyjaM0lLs",
+    "video_id": "d4b6bfa6-c739-48de-a120-26a51e45aec2",
+    "start_ms": 371680,
+    "end_ms": 384400
+   }
+  ],
+  "evidence": "H100에 한 5분의 1 정도 절반 정도 되는 성능으로 만들어진 H20"
+ },
+ {
+  "qid": "q075",
+  "type": "paraphrase",
+  "query": "중국이 저사양 GPU로 AI 성능을 끌어올리는 방법",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "e9FyjaM0lLs",
+    "video_id": "d4b6bfa6-c739-48de-a120-26a51e45aec2",
+    "start_ms": 444960,
+    "end_ms": 460000
+   }
+  ],
+  "evidence": "이 모든 칩 세트들을 다 나눠 가지고 이것들을 분산 처리하면서"
+ },
+ {
+  "qid": "q076",
+  "type": "content",
+  "query": "바이트댄스가 하루에 처리하는 토큰 수",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "e9FyjaM0lLs",
+    "video_id": "d4b6bfa6-c739-48de-a120-26a51e45aec2",
+    "start_ms": 689880,
+    "end_ms": 706240
+   }
+  ],
+  "evidence": "12조 7천 억 개 에 토큰을 매일같이 처리를 하는데"
+ },
+ {
+  "qid": "q077",
+  "type": "content",
+  "query": "엔비디아 GPU 매출에서 싱가포르 비중이 높은 이유",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "e9FyjaM0lLs",
+    "video_id": "d4b6bfa6-c739-48de-a120-26a51e45aec2",
+    "start_ms": 1135160,
+    "end_ms": 1148560
+   }
+  ],
+  "evidence": "싱가포르에 AI 데이터 센터를 세우는 마이크로소프트, 구글, 아마존"
+ },
+ {
+  "qid": "q078",
+  "type": "paraphrase",
+  "query": "국내 가전 업체 화면 기기가 다른 브랜드 로봇에 집안 정리를 맡기는 AI 비서 시나리오",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "e9FyjaM0lLs",
+    "video_id": "d4b6bfa6-c739-48de-a120-26a51e45aec2",
+    "start_ms": 1314080,
+    "end_ms": 1322000
+   }
+  ],
+  "query_before": "LG TV가 로봇청소기에 청소를 시키는 슈퍼 에이전트 예시",
+  "evidence": "중국 제품인 로보락에 오다를 주는 거죠"
+ },
+ {
+  "qid": "q079",
+  "type": "content",
+  "query": "중국 산학연 모델에서 특허를 공개하는 방식",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "e9FyjaM0lLs",
+    "video_id": "d4b6bfa6-c739-48de-a120-26a51e45aec2",
+    "start_ms": 1024280,
+    "end_ms": 1036000
+   }
+  ],
+  "evidence": "근데 중국은 특허를 공개하죠. 일부를 공개합니다"
+ },
+ {
+  "qid": "q080",
+  "type": "content",
+  "query": "포트 번호는 몇 비트이고 몇 개까지 쓸 수 있나",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "pwaLpy6J-m8",
+    "video_id": "8ec1375f-65c3-43f2-b15b-7d56aa8a4e04",
+    "start_ms": 108000,
+    "end_ms": 122300
+   }
+  ],
+  "evidence": "표현할 수 있는 총 포트 번호 개수는 2의 16승, 즉 65,536까지입니다"
+ },
+ {
+  "qid": "q081",
+  "type": "proper",
+  "query": "well-known 포트 범위와 대표 프로토콜 포트 번호",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "pwaLpy6J-m8",
+    "video_id": "8ec1375f-65c3-43f2-b15b-7d56aa8a4e04",
+    "start_ms": 134000,
+    "end_ms": 202500
+   }
+  ],
+  "evidence": "SSH가 주로 사용하는 포트 번호는 22번입니다"
+ },
+ {
+  "qid": "q082",
+  "type": "proper",
+  "query": "MySQL과 Redis가 관례로 쓰는 등록 포트",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "pwaLpy6J-m8",
+    "video_id": "8ec1375f-65c3-43f2-b15b-7d56aa8a4e04",
+    "start_ms": 231800,
+    "end_ms": 254520
+   }
+  ],
+  "evidence": "MySQL 데이터베이스의 경우에는 3,306번 그리고 레디스에는 6,379번"
+ },
+ {
+  "qid": "q083",
+  "type": "content",
+  "query": "웹 브라우저 같은 클라이언트가 쓰는 동적 포트",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "pwaLpy6J-m8",
+    "video_id": "8ec1375f-65c3-43f2-b15b-7d56aa8a4e04",
+    "start_ms": 425600,
+    "end_ms": 430080
+   }
+  ],
+  "evidence": "이 동적 포트의 경우에는 주로 클라이언트가 사용하는 포트라고 보시면 되겠습니다"
+ },
+ {
+  "qid": "q084",
+  "type": "paraphrase",
+  "query": "공인 IP 하나를 여러 사설 IP가 함께 쓰는 방법",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "pwaLpy6J-m8",
+    "video_id": "8ec1375f-65c3-43f2-b15b-7d56aa8a4e04",
+    "start_ms": 623240,
+    "end_ms": 628200
+   }
+  ],
+  "evidence": "포트 번호도 같이 활용하는 NAT 기술을 NAPT라고 부릅니다"
+ },
+ {
+  "qid": "q085",
+  "type": "content",
+  "query": "UDP 헤더에 들어 있는 필드",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "pwaLpy6J-m8",
+    "video_id": "8ec1375f-65c3-43f2-b15b-7d56aa8a4e04",
+    "start_ms": 832000,
+    "end_ms": 850400
+   }
+  ],
+  "evidence": "이 패킷의 길이, 그리고 이 패킷의 훼손 여부를 나타낼 수 있는 정보인 체크섬"
+ },
+ {
+  "qid": "q086",
+  "type": "content",
+  "query": "TCP 확인 응답 번호는 어떻게 정해지나",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "pwaLpy6J-m8",
+    "video_id": "8ec1375f-65c3-43f2-b15b-7d56aa8a4e04",
+    "start_ms": 944160,
+    "end_ms": 948960
+   }
+  ],
+  "evidence": "일반적으로 올바르게 수신된 순서 번호에 1이 더해진 값이 설정이 됩니다"
+ },
+ {
+  "qid": "q087",
+  "type": "confusable",
+  "query": "TCP 3-way handshake 과정",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "pwaLpy6J-m8",
+    "video_id": "8ec1375f-65c3-43f2-b15b-7d56aa8a4e04",
+    "start_ms": 1057400,
+    "end_ms": 1112600
+   },
+   {
+    "v": "eU-h4EY5tBI",
+    "video_id": "2b2c0af0-77b0-445c-b9fd-62df16171326",
+    "start_ms": 157500,
+    "end_ms": 169000
+   }
+  ],
+  "evidence": "쓰리 웨이 핸드셰이크는 SYN, SYN, ACK, ACK 세그먼트를 주고받음으로써 이루어집니다"
+ },
+ {
+  "qid": "q088",
+  "type": "cross_lang",
+  "query": "인덱스 없이 1억 명 사용자 테이블을 풀스캔하면 얼마나 걸리나",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "BHCSL_ZifI0",
+    "video_id": "e568c5b3-44e8-49df-a6ac-a76322b844b4",
+    "start_ms": 69560,
+    "end_ms": 78520
+   }
+  ],
+  "evidence": "that's a 100 seconds in the worst case for us to find the item that we're looking for"
+ },
+ {
+  "qid": "q089",
+  "type": "cross_lang",
+  "query": "해시 인덱스가 실제 운영 DB에서 잘 안 쓰이는 이유",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "BHCSL_ZifI0",
+    "video_id": "e568c5b3-44e8-49df-a6ac-a76322b844b4",
+    "start_ms": 269800,
+    "end_ms": 285000
+   }
+  ],
+  "evidence": "hash indexes are rarely actually used in production databases"
+ },
+ {
+  "qid": "q090",
+  "type": "cross_lang",
+  "query": "위도 경도 범위 검색에 B-tree가 맞지 않는 이유",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "BHCSL_ZifI0",
+    "video_id": "e568c5b3-44e8-49df-a6ac-a76322b844b4",
+    "start_ms": 342360,
+    "end_ms": 346760
+   }
+  ],
+  "evidence": "B-trees really excel at one-dimensional data, but not two-dimensional data like this"
+ },
+ {
+  "qid": "q091",
+  "type": "proper",
+  "query": "geohashing how nearby locations share a prefix",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "BHCSL_ZifI0",
+    "video_id": "e568c5b3-44e8-49df-a6ac-a76322b844b4",
+    "start_ms": 397000,
+    "end_ms": 430500
+   }
+  ],
+  "evidence": "all nearby locations share a similar prefix"
+ },
+ {
+  "qid": "q092",
+  "type": "cross_lang",
+  "query": "쿼드트리에서 셀을 더 쪼개는 기준 K 값",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "BHCSL_ZifI0",
+    "video_id": "e568c5b3-44e8-49df-a6ac-a76322b844b4",
+    "start_ms": 513880,
+    "end_ms": 522480
+   }
+  ],
+  "evidence": "if any cell has greater than K value items, then recursively split"
+ },
+ {
+  "qid": "q093",
+  "type": "proper",
+  "query": "PostGIS uses which geospatial index",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "BHCSL_ZifI0",
+    "video_id": "e568c5b3-44e8-49df-a6ac-a76322b844b4",
+    "start_ms": 626640,
+    "end_ms": 633400
+   }
+  ],
+  "evidence": "PostGIS the extension that enables geospatial indexing on Postgres for example uses R-trees"
+ },
+ {
+  "qid": "q094",
+  "type": "cross_lang",
+  "query": "이름 중간에 pizza가 들어간 가게를 찾을 때 필요한 역색인",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "BHCSL_ZifI0",
+    "video_id": "e568c5b3-44e8-49df-a6ac-a76322b844b4",
+    "start_ms": 686200,
+    "end_ms": 689880
+   }
+  ],
+  "evidence": "instead what we should do is we should create something called an inverted index"
+ },
+ {
+  "qid": "q095",
+  "type": "confusable",
+  "query": "B-tree 인덱스로 범위 조회하는 방법",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "BHCSL_ZifI0",
+    "video_id": "e568c5b3-44e8-49df-a6ac-a76322b844b4",
+    "start_ms": 213800,
+    "end_ms": 238000
+   }
+  ],
+  "evidence": "we would change this from an a direct value lookup to a range query"
+ },
+ {
+  "qid": "q096",
+  "type": "content",
+  "query": "서버 처리는 30ms인데 사용자가 느리게 느끼는 이유",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "eU-h4EY5tBI",
+    "video_id": "2b2c0af0-77b0-445c-b9fd-62df16171326",
+    "start_ms": 6400,
+    "end_ms": 29000
+   }
+  ],
+  "evidence": "서버 로그를 보면 이 요청을 처리하는데 30ms 밖에 안 걸렸어요"
+ },
+ {
+  "qid": "q097",
+  "type": "content",
+  "query": "DNS 리졸버가 루트 서버부터 IP를 찾아가는 순서",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "eU-h4EY5tBI",
+    "video_id": "2b2c0af0-77b0-445c-b9fd-62df16171326",
+    "start_ms": 93640,
+    "end_ms": 108320
+   }
+  ],
+  "evidence": "먼저 루트 서버에 .com은 누가 관리하는지 묻고"
+ },
+ {
+  "qid": "q098",
+  "type": "proper",
+  "query": "TLS 1.3 핸드셰이크 왕복 횟수",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "eU-h4EY5tBI",
+    "video_id": "2b2c0af0-77b0-445c-b9fd-62df16171326",
+    "start_ms": 251240,
+    "end_ms": 257440
+   }
+  ],
+  "evidence": "요즘 널리 쓰는 TLS 1.3에서는 이 과정이 한 번의 왕복으로 끝나요"
+ },
+ {
+  "qid": "q099",
+  "type": "content",
+  "query": "클라우드플레어 2025년 HTTP 버전별 요청 비율",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "eU-h4EY5tBI",
+    "video_id": "2b2c0af0-77b0-445c-b9fd-62df16171326",
+    "start_ms": 393440,
+    "end_ms": 410120
+   }
+  ],
+  "evidence": "클라우드플레어를 거친 요청의 절반이 HTTP 2, 29%가 여전히 HTTP 1.1이었고"
+ },
+ {
+  "qid": "q100",
+  "type": "paraphrase",
+  "query": "IP를 옮기기 전에 이름 조회 결과가 남아 있는 시간을 미리 낮춰 두는 까닭",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "eU-h4EY5tBI",
+    "video_id": "2b2c0af0-77b0-445c-b9fd-62df16171326",
+    "start_ms": 464200,
+    "end_ms": 478500
+   }
+  ],
+  "query_before": "서버 이전 전에 DNS TTL을 미리 줄여 두는 이유",
+  "evidence": "실제로는 TTL 이 끝날 때까지 캐시에 남은 옛 주소로 계속 찾아오는 사용자가 있어요"
+ },
+ {
+  "qid": "q101",
+  "type": "content",
+  "query": "요청마다 HTTP 클라이언트를 새로 만드는 AI 코드의 문제",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "eU-h4EY5tBI",
+    "video_id": "2b2c0af0-77b0-445c-b9fd-62df16171326",
+    "start_ms": 571480,
+    "end_ms": 601000
+   }
+  ],
+  "evidence": "클라이언트를 매번 새로 만들면 연결도 매번 새로 맺기 쉬워요"
+ },
+ {
+  "qid": "q102",
+  "type": "paraphrase",
+  "query": "접속을 버리지 않고 재활용하는 구조를 영업용 차량 대기소에 견준 설명",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "eU-h4EY5tBI",
+    "video_id": "2b2c0af0-77b0-445c-b9fd-62df16171326",
+    "start_ms": 612000,
+    "end_ms": 642000
+   }
+  ],
+  "query_before": "커넥션 풀을 택시 승강장에 비유한 설명",
+  "evidence": "택시 승강장을 떠올리면 쉬워요"
+ },
+ {
+  "qid": "q103",
+  "type": "confusable",
+  "query": "TCP 연결 수립에 왕복이 한 번 드는 이유",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "eU-h4EY5tBI",
+    "video_id": "2b2c0af0-77b0-445c-b9fd-62df16171326",
+    "start_ms": 152000,
+    "end_ms": 174000
+   }
+  ],
+  "evidence": "중요한 건 이 과정에 한 번의 왕복이 든다는 거예요"
+ },
+ {
+  "qid": "q104",
+  "type": "content",
+  "query": "유엔이 양자역학의 해를 지정한 이유",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "2OC9dAA7sXc",
+    "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+    "start_ms": 0,
+    "end_ms": 17200
+   }
+  ],
+  "query_before": "유엔이 양자역학 100주년으로 지정한 해",
+  "evidence": "이 업 퀀텀 양자역학의 해라고 유엔이 지정을 하고"
+ },
+ {
+  "qid": "q105",
+  "type": "paraphrase",
+  "query": "별빛 스펙트럼의 빈 색깔로 별의 원소를 알아내는 방법",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "2OC9dAA7sXc",
+    "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+    "start_ms": 295040,
+    "end_ms": 328760
+   }
+  ],
+  "evidence": "그 원자들의 지문이라고 우리가 부를 수 있는 그런 색깔의 구멍들이 관측이 됐습니다"
+ },
+ {
+  "qid": "q106",
+  "type": "content",
+  "query": "건포도 빵 원자 모형",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "2OC9dAA7sXc",
+    "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+    "start_ms": 416280,
+    "end_ms": 440600
+   }
+  ],
+  "evidence": "빵에 건포도가 박힌 것처럼"
+ },
+ {
+  "qid": "q107",
+  "type": "proper",
+  "query": "러더퍼드가 금박 실험으로 도입한 원자핵 개념",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "2OC9dAA7sXc",
+    "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+    "start_ms": 470560,
+    "end_ms": 479400
+   }
+  ],
+  "evidence": "1911년 러더퍼드라는 물리학자가 원자핵이라는 개념을 도입을 했습니다"
+ },
+ {
+  "qid": "q108",
+  "type": "content",
+  "query": "보어 모형에서 전자가 궤도를 점프할 때 빛을 흡수하는 원리",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "2OC9dAA7sXc",
+    "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+    "start_ms": 613000,
+    "end_ms": 628800
+   }
+  ],
+  "evidence": "1번 궤도에서 2번 궤도로 점프하는 에너지에 해당하는 빛 있다면 그 빛을 전자가 흡수해서 점프를 하는 거죠"
+ },
+ {
+  "qid": "q109",
+  "type": "content",
+  "query": "빔 스플리터로 단일 광자를 확인하는 실험",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "2OC9dAA7sXc",
+    "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+    "start_ms": 1095400,
+    "end_ms": 1103160
+   }
+  ],
+  "evidence": "빔 스플리터라고 부르는 반은 빛을 투과하고 반은 빛을 반사시키는 장치가 있는데요"
+ },
+ {
+  "qid": "q110",
+  "type": "paraphrase",
+  "query": "광원을 어둡게 할수록 밝기가 매끄럽게 줄지 않고 뚝뚝 끊겨 내려가는 현상",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "2OC9dAA7sXc",
+    "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+    "start_ms": 1408560,
+    "end_ms": 1430720
+   }
+  ],
+  "query_before": "빛의 세기가 직선이 아니라 계단처럼 변한다는 설명",
+  "evidence": "직선이 아닌 계단으로 표현이 되는 거죠"
+ },
+ {
+  "qid": "q111",
+  "type": "confusable",
+  "query": "광전 효과를 빛이 입자라는 생각으로 설명한 아인슈타인",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "2OC9dAA7sXc",
+    "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+    "start_ms": 1012600,
+    "end_ms": 1035800
+   },
+   {
+    "v": "l28wWgyXof4",
+    "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+    "start_ms": 375200,
+    "end_ms": 406300
+   }
+  ],
+  "evidence": "빛이 입자라고 한다면 빛 알갱이가 존재한다라고 생각을 한다면"
+ },
+ {
+  "qid": "q112",
+  "type": "confusable",
+  "query": "양자 중첩을 돌고 있는 동전에 비유한 설명",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "l28wWgyXof4",
+    "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+    "start_ms": 1299000,
+    "end_ms": 1320000
+   }
+  ],
+  "evidence": "빙글빙글 빙글빙글 돌고 있는 동전"
+ },
+ {
+  "qid": "q113",
+  "type": "content",
+  "query": "4월 2일 상호관세에서 한국과 베트남이 받은 관세율",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "dBxsSk9M15g",
+    "video_id": "4b2fc5bf-43f3-43a8-b264-9681675ee1bb",
+    "start_ms": 42680,
+    "end_ms": 51000
+   }
+  ],
+  "evidence": "우리나라는 25%의 관세를 맞았습니다"
+ },
+ {
+  "qid": "q114",
+  "type": "paraphrase",
+  "query": "상호관세율이 깊은 검토 없이 단순 산식으로 뽑혔다는 지적",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "dBxsSk9M15g",
+    "video_id": "4b2fc5bf-43f3-43a8-b264-9681675ee1bb",
+    "start_ms": 65640,
+    "end_ms": 77840
+   }
+  ],
+  "query_before": "USTR 관세 계산 공식이 엑셀 돌린 수준이라는 비판",
+  "evidence": "엑셀을 돌렸다고 이야기할 수 있을 정도로 기계적으로 계산해 냈구나"
+ },
+ {
+  "qid": "q115",
+  "type": "content",
+  "query": "중국의 미국 관세 보복 조치",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "dBxsSk9M15g",
+    "video_id": "4b2fc5bf-43f3-43a8-b264-9681675ee1bb",
+    "start_ms": 167600,
+    "end_ms": 186000
+   },
+   {
+    "v": "3ypo-TrNyB0",
+    "video_id": "66d06d55-322c-4db3-956c-4ae686ef36a2",
+    "start_ms": 56000,
+    "end_ms": 76100
+   }
+  ],
+  "evidence": "모든 미국의 수입품에 대해서 34%의 관세를 물리겠다고 이야기를 했습니다"
+ },
+ {
+  "qid": "q116",
+  "type": "proper",
+  "query": "대통령 관세 권한을 제한하는 그래슬리 캔트웰 법안 내용",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "dBxsSk9M15g",
+    "video_id": "4b2fc5bf-43f3-43a8-b264-9681675ee1bb",
+    "start_ms": 319760,
+    "end_ms": 332240
+   }
+  ],
+  "evidence": "의회에 48시간 내에 알려 줘야 되고"
+ },
+ {
+  "qid": "q117",
+  "type": "content",
+  "query": "베선트 장관이 말한 관세의 세 가지 목적",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "dBxsSk9M15g",
+    "video_id": "4b2fc5bf-43f3-43a8-b264-9681675ee1bb",
+    "start_ms": 394600,
+    "end_ms": 397240
+   }
+  ],
+  "evidence": "첫 번째는 미국의 제조업을 되살리겠다"
+ },
+ {
+  "qid": "q118",
+  "type": "proper",
+  "query": "트럼프가 미국이 가장 잘살던 시대로 꼽은 1913년의 의미",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "dBxsSk9M15g",
+    "video_id": "4b2fc5bf-43f3-43a8-b264-9681675ee1bb",
+    "start_ms": 652000,
+    "end_ms": 680000
+   }
+  ],
+  "evidence": "이때 미국의 수정헌법 제 16조가 비준이 돼서 제정이 됩니다"
+ },
+ {
+  "qid": "q119",
+  "type": "proper",
+  "query": "트럼프가 롤모델로 삼는 관세 대통령 매킨리",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "dBxsSk9M15g",
+    "video_id": "4b2fc5bf-43f3-43a8-b264-9681675ee1bb",
+    "start_ms": 618960,
+    "end_ms": 627920
+   }
+  ],
+  "evidence": "윌리엄 매킨리 제 25대 대통령이 이 시기의 대통령입니다"
+ },
+ {
+  "qid": "q120",
+  "type": "confusable",
+  "query": "트럼프 관세에 각국이 보복이나 협상으로 대응한 방식",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "dBxsSk9M15g",
+    "video_id": "4b2fc5bf-43f3-43a8-b264-9681675ee1bb",
+    "start_ms": 159300,
+    "end_ms": 284600
+   },
+   {
+    "v": "3ypo-TrNyB0",
+    "video_id": "66d06d55-322c-4db3-956c-4ae686ef36a2",
+    "start_ms": 31900,
+    "end_ms": 76100
+   }
+  ],
+  "evidence": "베트남이 가장 먼저 협상을 원하는 그런 나라로 지금 올라섰는데요"
+ },
+ {
+  "qid": "q121",
+  "type": "proper",
+  "query": "바워버드 정자새 수컷이 암컷을 유혹하는 방법",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "LN1hr80NyX4",
+    "video_id": "9121689e-3d65-4e18-b15c-a6061deaa9ca",
+    "start_ms": 459480,
+    "end_ms": 484000
+   }
+  ],
+  "evidence": "정자 새라고 부르는 새가 있거든요"
+ },
+ {
+  "qid": "q122",
+  "type": "content",
+  "query": "심해 모래 바닥의 미스터리 서클을 만든 동물",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "LN1hr80NyX4",
+    "video_id": "9121689e-3d65-4e18-b15c-a6061deaa9ca",
+    "start_ms": 532120,
+    "end_ms": 538440
+   }
+  ],
+  "evidence": "수컷 복어가 암컷에게 구애를 하기 위해서 만든 무늬더라고요"
+ },
+ {
+  "qid": "q123",
+  "type": "paraphrase",
+  "query": "곤충 수컷이 내용물 없는 예물로 상대를 속여 교미하는 수법",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "LN1hr80NyX4",
+    "video_id": "9121689e-3d65-4e18-b15c-a6061deaa9ca",
+    "start_ms": 636500,
+    "end_ms": 656000
+   }
+  ],
+  "query_before": "포장만 하고 속은 빈 선물을 주는 파리 사기 결혼",
+  "evidence": "안에 아무것도 안 넣는 놈도 있어"
+ },
+ {
+  "qid": "q124",
+  "type": "proper",
+  "query": "1년에 하루만 발정기가 오는 토피 영양",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "LN1hr80NyX4",
+    "video_id": "9121689e-3d65-4e18-b15c-a6061deaa9ca",
+    "start_ms": 679600,
+    "end_ms": 684560
+   }
+  ],
+  "evidence": "암컷 같은 경우에는 1년에 하루만 발 하루 발정기가 하루"
+ },
+ {
+  "qid": "q125",
+  "type": "content",
+  "query": "다윈이 성선택을 본격적으로 제시한 책",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "LN1hr80NyX4",
+    "video_id": "9121689e-3d65-4e18-b15c-a6061deaa9ca",
+    "start_ms": 863440,
+    "end_ms": 878880
+   }
+  ],
+  "evidence": "1871년에 인간의 유래라는 책에서"
+ },
+ {
+  "qid": "q126",
+  "type": "content",
+  "query": "기린 목이 길어진 이유에 성선택도 작용했다는 연구",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "LN1hr80NyX4",
+    "video_id": "9121689e-3d65-4e18-b15c-a6061deaa9ca",
+    "start_ms": 1038560,
+    "end_ms": 1051600
+   }
+  ],
+  "evidence": "목이 거대한 저 수컷 기린이 유리하다는 연구 결과가 또 나와 있어요"
+ },
+ {
+  "qid": "q127",
+  "type": "paraphrase",
+  "query": "문명화로 돈줄을 남자가 쥐면서 여자가 꾸미기 시작했다는 가설",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "LN1hr80NyX4",
+    "video_id": "9121689e-3d65-4e18-b15c-a6061deaa9ca",
+    "start_ms": 1163600,
+    "end_ms": 1172500
+   }
+  ],
+  "query_before": "농경 사회 이후 여성이 치장하게 됐다는 최재천 교수 이론",
+  "evidence": "경제권이 남성의 손으로 확실하게 넘어가면서 여성들이 치장을 하게 됐을 거다"
+ },
+ {
+  "qid": "q128",
+  "type": "content",
+  "query": "십자매 수컷에게 작은 모자를 씌운 실험",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "LN1hr80NyX4",
+    "video_id": "9121689e-3d65-4e18-b15c-a6061deaa9ca",
+    "start_ms": 1318760,
+    "end_ms": 1342000
+   }
+  ],
+  "evidence": "작은 모자를 만들어서 몇몇 수컷들한테 씌워 봤어요"
+ },
+ {
+  "qid": "q129",
+  "type": "content",
+  "query": "GTC 2025 현장과 온라인 참가자 수",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "zUprrVIZgJs",
+    "video_id": "de54a880-0390-4a82-9d5b-b5e75c6995c4",
+    "start_ms": 20200,
+    "end_ms": 25240
+   }
+  ],
+  "evidence": "현장 참가자만 25,000명, 온라인 참가자 30만 명이"
+ },
+ {
+  "qid": "q130",
+  "type": "content",
+  "query": "추론형 AI가 생성형보다 연산량이 100배 늘어나는 이유",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "zUprrVIZgJs",
+    "video_id": "de54a880-0390-4a82-9d5b-b5e75c6995c4",
+    "start_ms": 314000,
+    "end_ms": 327320
+   }
+  ],
+  "evidence": "기존 대비 연산량은 도합 100배가 늘어난다는 설명입니다"
+ },
+ {
+  "qid": "q131",
+  "type": "paraphrase",
+  "query": "물체에 가려진 보행자가 여전히 그 자리에 있다고 판단하는 로봇 두뇌 사례",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "zUprrVIZgJs",
+    "video_id": "de54a880-0390-4a82-9d5b-b5e75c6995c4",
+    "start_ms": 199480,
+    "end_ms": 218500
+   }
+  ],
+  "query_before": "가로수 뒤에 숨은 사람을 이해하는 피지컬 AI 예시",
+  "evidence": "사람이 길을 가다가 가로수 뒤에 숨는다고 해 보죠"
+ },
+ {
+  "qid": "q132",
+  "type": "content",
+  "query": "4대 클라우드 기업이 작년에 구매한 블랙웰 칩 수",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "zUprrVIZgJs",
+    "video_id": "de54a880-0390-4a82-9d5b-b5e75c6995c4",
+    "start_ms": 403360,
+    "end_ms": 408200
+   }
+  ],
+  "evidence": "블랙웰 칩이 360만 개라고 하는데요"
+ },
+ {
+  "qid": "q133",
+  "type": "proper",
+  "query": "베라 루빈 NVL144에서 숫자가 144로 늘어난 이유",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "zUprrVIZgJs",
+    "video_id": "de54a880-0390-4a82-9d5b-b5e75c6995c4",
+    "start_ms": 552480,
+    "end_ms": 557320
+   }
+  ],
+  "evidence": "루빈에서부터는 제품 하나당 네 장의 GPU 칩이 들어가는 구성으로 바뀌기 때문인데요"
+ },
+ {
+  "qid": "q134",
+  "type": "proper",
+  "query": "엔비디아 다이나모 AI 팩토리 운영체제",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "zUprrVIZgJs",
+    "video_id": "de54a880-0390-4a82-9d5b-b5e75c6995c4",
+    "start_ms": 727280,
+    "end_ms": 731120
+   }
+  ],
+  "evidence": "AI 팩토리 운영 체제인 엔비디아 다이나모입니다"
+ },
+ {
+  "qid": "q135",
+  "type": "confusable",
+  "query": "엔비디아 2028년 차세대 GPU 아키텍처 이름",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "zUprrVIZgJs",
+    "video_id": "de54a880-0390-4a82-9d5b-b5e75c6995c4",
+    "start_ms": 610920,
+    "end_ms": 614840
+   }
+  ],
+  "evidence": "2028년에는 또 다시 새로운 GPU 아키텍처인 파인만을 내놓을 예정입니다"
+ },
+ {
+  "qid": "q136",
+  "type": "content",
+  "query": "ISA와 연금저축 계좌의 목적 차이",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "574Oi3Jn_KQ",
+    "video_id": "bcf0096b-5cae-4733-91a0-595aeaac6679",
+    "start_ms": 45560,
+    "end_ms": 53000
+   }
+  ],
+  "evidence": "ISA는 중기적인 목돈 마련 이게 주 목적이고요"
+ },
+ {
+  "qid": "q137",
+  "type": "content",
+  "query": "ISA 서민형 가입 조건",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "574Oi3Jn_KQ",
+    "video_id": "bcf0096b-5cae-4733-91a0-595aeaac6679",
+    "start_ms": 167880,
+    "end_ms": 176840
+   }
+  ],
+  "evidence": "직전 년도 연봉이 5천만 원을 넘지 않는 근로자나"
+ },
+ {
+  "qid": "q138",
+  "type": "content",
+  "query": "ISA 연간 납입 한도와 이월",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "574Oi3Jn_KQ",
+    "video_id": "bcf0096b-5cae-4733-91a0-595aeaac6679",
+    "start_ms": 255480,
+    "end_ms": 286000
+   }
+  ],
+  "evidence": "ISA는 1년 동안 최대 2천만 원까지 입금을 할 수 있습니다"
+ },
+ {
+  "qid": "q139",
+  "type": "content",
+  "query": "연금저축과 IRP 세액공제 한도",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "574Oi3Jn_KQ",
+    "video_id": "bcf0096b-5cae-4733-91a0-595aeaac6679",
+    "start_ms": 353440,
+    "end_ms": 365560
+   }
+  ],
+  "evidence": "연금 저축은 1년에 600만원 IRP까지 포함하면 총 900만원"
+ },
+ {
+  "qid": "q140",
+  "type": "paraphrase",
+  "query": "은퇴 대비 세제혜택 계좌로 2배·역방향 상장펀드를 살 수 있는지",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "574Oi3Jn_KQ",
+    "video_id": "bcf0096b-5cae-4733-91a0-595aeaac6679",
+    "start_ms": 468480,
+    "end_ms": 476600
+   }
+  ],
+  "query_before": "연금저축에서 레버리지 인버스 ETF를 살 수 있나",
+  "evidence": "레버리지 ETF 뭐 인버스 ETF 이런 거는 아예 사지 못하도록 막혀 있습니다"
+ },
+ {
+  "qid": "q141",
+  "type": "content",
+  "query": "ISA 비과세 한도와 초과분 분리과세 세율",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "574Oi3Jn_KQ",
+    "video_id": "bcf0096b-5cae-4733-91a0-595aeaac6679",
+    "start_ms": 609000,
+    "end_ms": 630920
+   }
+  ],
+  "evidence": "비과세를 하고도 더 수익이 남는다면 원래 15.4%를 내야 하는 수익을 9.9%만 내도록"
+ },
+ {
+  "qid": "q142",
+  "type": "content",
+  "query": "연금저축을 중도 해지하면 내는 세금",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "574Oi3Jn_KQ",
+    "video_id": "bcf0096b-5cae-4733-91a0-595aeaac6679",
+    "start_ms": 1052160,
+    "end_ms": 1062280
+   }
+  ],
+  "evidence": "일괄적으로 16.5%라는 기타 소득세를 부과하게 됩니다"
+ },
+ {
+  "qid": "q143",
+  "type": "paraphrase",
+  "query": "절세 계좌를 열 때 끝나는 날짜를 가장 먼 미래로 지정하는 요령",
+  "lang": "ko",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "574Oi3Jn_KQ",
+    "video_id": "bcf0096b-5cae-4733-91a0-595aeaac6679",
+    "start_ms": 938000,
+    "end_ms": 948000
+   }
+  ],
+  "query_before": "ISA 만기를 최대로 설정하라는 팁",
+  "evidence": "만기를 9999년 또는 1200개월 이렇게 최대치로 정해 두시면 됩니다"
+ },
+ {
+  "qid": "q144",
+  "type": "paraphrase",
+  "query": "물질의 기본 입자를 대도시 규모로 키우면 그 중심부는 얼마만 한가",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "cJR7JyloFcI",
+    "video_id": "2c15b4a9-ffb2-441f-92f4-cb2b3f7c566d",
+    "start_ms": 133640,
+    "end_ms": 144800
+   }
+  ],
+  "query_before": "원자가 서울시 크기라면 원자핵은 얼마나 큰가",
+  "evidence": "서울시만한 원자가 됐다면 원자핵은 얼마나 큰 크기를 갖냐면은 농구공이죠"
+ },
+ {
+  "qid": "q145",
+  "type": "confusable",
+  "query": "양자 중첩을 동전 앞뒷면으로 설명",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "cJR7JyloFcI",
+    "video_id": "2c15b4a9-ffb2-441f-92f4-cb2b3f7c566d",
+    "start_ms": 271900,
+    "end_ms": 280000
+   },
+   {
+    "v": "l28wWgyXof4",
+    "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+    "start_ms": 1293600,
+    "end_ms": 1306300
+   }
+  ],
+  "evidence": "동전의 앞면과 뒷면이 동시에 예. 나오는 걸 얘기해요"
+ },
+ {
+  "qid": "q146",
+  "type": "content",
+  "query": "400자리 암호를 기존 컴퓨터로 풀면 걸리는 시간",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "cJR7JyloFcI",
+    "video_id": "2c15b4a9-ffb2-441f-92f4-cb2b3f7c566d",
+    "start_ms": 553839,
+    "end_ms": 560560
+   }
+  ],
+  "evidence": "그 컴퓨터가 아무리 좋아도 10억 년이 걸린다고 하는데"
+ },
+ {
+  "qid": "q147",
+  "type": "content",
+  "query": "컴퓨터가 전류로 0과 1을 표현하는 방식",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "cJR7JyloFcI",
+    "video_id": "2c15b4a9-ffb2-441f-92f4-cb2b3f7c566d",
+    "start_ms": 713680,
+    "end_ms": 723160
+   }
+  ],
+  "evidence": "전류가 흐르지 않을 때를 0, 전류가 흐를 때를 1이라 그러면"
+ },
+ {
+  "qid": "q148",
+  "type": "proper",
+  "query": "구글이 발표한 53큐비트 양자컴퓨터 이전 연구 수준",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "cJR7JyloFcI",
+    "video_id": "2c15b4a9-ffb2-441f-92f4-cb2b3f7c566d",
+    "start_ms": 983000,
+    "end_ms": 1006240
+   }
+  ],
+  "evidence": "구글에서 53개의 큐비트를 가지고 작동되는 그런 양자 컴퓨터를 선보인 거고요"
+ },
+ {
+  "qid": "q149",
+  "type": "content",
+  "query": "큐비트를 측정하면 중첩이 깨지는 문제와 오류 수정",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "cJR7JyloFcI",
+    "video_id": "2c15b4a9-ffb2-441f-92f4-cb2b3f7c566d",
+    "start_ms": 1108000,
+    "end_ms": 1138500
+   }
+  ],
+  "evidence": "보는 순간 중첩이 깨지는데"
+ },
+ {
+  "qid": "q150",
+  "type": "content",
+  "query": "큐비트 격자를 3x3 5x5 7x7로 키워 오류를 줄인 실험",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "cJR7JyloFcI",
+    "video_id": "2c15b4a9-ffb2-441f-92f4-cb2b3f7c566d",
+    "start_ms": 1253840,
+    "end_ms": 1264040
+   }
+  ],
+  "evidence": "3 * 3, 5 * 5, 7 * 7로 점점 점점 크게 해서 보내는"
+ },
+ {
+  "qid": "q151",
+  "type": "proper",
+  "query": "제5차 솔베이 회의 단체 사진",
+  "lang": "ko",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "cJR7JyloFcI",
+    "video_id": "2c15b4a9-ffb2-441f-92f4-cb2b3f7c566d",
+    "start_ms": 1398600,
+    "end_ms": 1402160
+   }
+  ],
+  "evidence": "제 5차 솔베이 회의라는 그 이름이 붙은 사진인데요"
+ },
+ {
+  "qid": "q152",
+  "type": "content",
+  "query": "LLM 사전학습 단계에서 무엇을 가르치나",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "osv2csoHVAo",
+    "video_id": "1273037b-66a6-4a79-9da5-315fa530db04",
+    "start_ms": 398240,
+    "end_ms": 403280
+   }
+  ],
+  "evidence": "이 프리 트레이닝 과정에서 일반적인 언어 능력을 학습을 시킵니다"
+ },
+ {
+  "qid": "q153",
+  "type": "content",
+  "query": "추론 모드를 켜면 생기는 장단점",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "osv2csoHVAo",
+    "video_id": "1273037b-66a6-4a79-9da5-315fa530db04",
+    "start_ms": 540200,
+    "end_ms": 546400
+   }
+  ],
+  "evidence": "더 깊이 있는 더 좋은 답을 줄 수 있다라는 게 장점이고 단점은 느려집니다"
+ },
+ {
+  "qid": "q154",
+  "type": "proper",
+  "query": "tiktoken으로 GPT-2 토크나이저 초기화",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "osv2csoHVAo",
+    "video_id": "1273037b-66a6-4a79-9da5-315fa530db04",
+    "start_ms": 899500,
+    "end_ms": 914100
+   }
+  ],
+  "evidence": "여기다 GPT-2 이렇게 써 놓으시면은 GPT-2에서 사용하는 토크나이저로 초기화가 됩니다"
+ },
+ {
+  "qid": "q155",
+  "type": "content",
+  "query": "해리 포터 단어의 토큰 ID 예시",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "osv2csoHVAo",
+    "video_id": "1273037b-66a6-4a79-9da5-315fa530db04",
+    "start_ms": 1062480,
+    "end_ms": 1074560
+   }
+  ],
+  "evidence": "18308이 해리고, 14179가 포터고"
+ },
+ {
+  "qid": "q156",
+  "type": "paraphrase",
+  "query": "학습용 묶음 불러오기에서 무작위 섞기를 켜면 샘플이 어떤 차례로 나오나",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "osv2csoHVAo",
+    "video_id": "1273037b-66a6-4a79-9da5-315fa530db04",
+    "start_ms": 1565800,
+    "end_ms": 1572920
+   }
+  ],
+  "query_before": "데이터로더 셔플을 켜면 데이터 순서가 어떻게 되나",
+  "evidence": "요 셔플을 트루로 하면은 순서대로 데이터를 뽑아 주는 게 아니고 랜덤하게 뽑아 줍니다"
+ },
+ {
+  "qid": "q157",
+  "type": "content",
+  "query": "LLM 사전학습 실습에서 동작 확인용으로 에포크는 몇 번이면 충분한가",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "osv2csoHVAo",
+    "video_id": "1273037b-66a6-4a79-9da5-315fa530db04",
+    "start_ms": 2094000,
+    "end_ms": 2107200
+   }
+  ],
+  "query_before": "에포크를 100번까지 돌릴 필요가 있었나",
+  "evidence": "한 열 번, 스무 번 정도만 해도 아 이게 되네?"
+ },
+ {
+  "qid": "q158",
+  "type": "content",
+  "query": "temperature를 1보다 작게 하면 출력 확률이 어떻게 변하나",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "osv2csoHVAo",
+    "video_id": "1273037b-66a6-4a79-9da5-315fa530db04",
+    "start_ms": 2765960,
+    "end_ms": 2772680
+   }
+  ],
+  "evidence": "템퍼러처를 1보다 작은 값을 쓰면은 요 확률이 더 차이가 크게 나는 것처럼 바꿔 줍니다"
+ },
+ {
+  "qid": "q159",
+  "type": "content",
+  "query": "한글과 한자를 글자 단위로 토큰화해서 학습",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "osv2csoHVAo",
+    "video_id": "1273037b-66a6-4a79-9da5-315fa530db04",
+    "start_ms": 3018200,
+    "end_ms": 3023680
+   }
+  ],
+  "evidence": "한글하고 한자가 섞여 있어도 글자 단위로 토큰화를 할 수가 있습니다"
+ },
+ {
+  "qid": "q160",
+  "type": "content",
+  "query": "when to use multithreading instead of asyncio in Python given the GIL",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "q_yk3oV14hE",
+    "video_id": "0249d708-8b7c-4b35-866c-ef845eb36249",
+    "start_ms": 81900,
+    "end_ms": 105500
+   }
+  ],
+  "evidence": "you don't have real multithreading unless you release the global interpreter lock"
+ },
+ {
+  "qid": "q161",
+  "type": "cross_lang",
+  "query": "이벤트 루프는 스레드 하나에서 코루틴을 어떻게 전환하나",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "q_yk3oV14hE",
+    "video_id": "0249d708-8b7c-4b35-866c-ef845eb36249",
+    "start_ms": 180700,
+    "end_ms": 212000
+   }
+  ],
+  "evidence": "We have one thread and the event loop basically switches between the coroutines"
+ },
+ {
+  "qid": "q162",
+  "type": "content",
+  "query": "awaiting three tasks in a row without gather runs serially",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "q_yk3oV14hE",
+    "video_id": "0249d708-8b7c-4b35-866c-ef845eb36249",
+    "start_ms": 256920,
+    "end_ms": 261279
+   }
+  ],
+  "evidence": "So we await three tasks in a row. So this is serially. This is not concurrently"
+ },
+ {
+  "qid": "q163",
+  "type": "confusable",
+  "query": "asyncio에서 time.sleep을 쓰면 이벤트 루프가 막히는 이유",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "q_yk3oV14hE",
+    "video_id": "0249d708-8b7c-4b35-866c-ef845eb36249",
+    "start_ms": 328000,
+    "end_ms": 337360
+   }
+  ],
+  "evidence": "If I say time.sleep delay instead of asyncio.sleep delay, this doesn't work anymore because now I'm never returning control back to the event loop"
+ },
+ {
+  "qid": "q164",
+  "type": "proper",
+  "query": "asyncio.wait return_when FIRST_COMPLETED",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "q_yk3oV14hE",
+    "video_id": "0249d708-8b7c-4b35-866c-ef845eb36249",
+    "start_ms": 438000,
+    "end_ms": 464000
+   }
+  ],
+  "evidence": "So we're going to stop waiting when one of them returns"
+ },
+ {
+  "qid": "q165",
+  "type": "cross_lang",
+  "query": "wait_for로 타임아웃을 주고 TimeoutError 처리하기",
+  "lang": "en",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "q_yk3oV14hE",
+    "video_id": "0249d708-8b7c-4b35-866c-ef845eb36249",
+    "start_ms": 502040,
+    "end_ms": 511960
+   }
+  ],
+  "evidence": "we only allow for 2 seconds by using wait for. In the case that these 2 seconds are surpassed, we get a timeout error"
+ },
+ {
+  "qid": "q166",
+  "type": "paraphrase",
+  "query": "찾아본 내용을 보며 답하는 AI 방식을 책 펴고 치르는 평가에 견준 설명",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "NbrN-NwKvuc",
+    "video_id": "616840e6-e8c7-4ed4-84a2-4468cb17d34d",
+    "start_ms": 165400,
+    "end_ms": 190000
+   }
+  ],
+  "query_before": "RAG를 오픈북 시험에 비유한 설명",
+  "evidence": "근데 오픈북 시험은 다릅니다. 교재를 참고할 수 있으니까"
+ },
+ {
+  "qid": "q167",
+  "type": "content",
+  "query": "임베딩 차원이 384와 3072일 때 속도 차이",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "NbrN-NwKvuc",
+    "video_id": "616840e6-e8c7-4ed4-84a2-4468cb17d34d",
+    "start_ms": 305240,
+    "end_ms": 310600
+   }
+  ],
+  "evidence": "384차원과 3072차원은 속도 차이가 꽤 크거든요"
+ },
+ {
+  "qid": "q168",
+  "type": "content",
+  "query": "표와 이미지가 섞인 문서의 청킹이 어려운 이유",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "NbrN-NwKvuc",
+    "video_id": "616840e6-e8c7-4ed4-84a2-4468cb17d34d",
+    "start_ms": 437000,
+    "end_ms": 466000
+   }
+  ],
+  "evidence": "차트가 들어가 있고 이미지가 섞여 있고 테이블이 복잡하게 걸려 있는 순간은"
+ },
+ {
+  "qid": "q169",
+  "type": "confusable",
+  "query": "RAG 프로젝트에서 문제가 가장 많이 생기는 곳은 생성이 아니라 검색",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "NbrN-NwKvuc",
+    "video_id": "616840e6-e8c7-4ed4-84a2-4468cb17d34d",
+    "start_ms": 575000,
+    "end_ms": 595000
+   }
+  ],
+  "evidence": "검색 대상 문서가 수백, 수천 개로 늘어나는 순간 검색 품질이 급격하게 떨어집니다"
+ },
+ {
+  "qid": "q170",
+  "type": "proper",
+  "query": "CVD 챔버 같은 공정 약어 검색에 sparse embedding이 필요한 이유",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "NbrN-NwKvuc",
+    "video_id": "616840e6-e8c7-4ed4-84a2-4468cb17d34d",
+    "start_ms": 715680,
+    "end_ms": 729500
+   }
+  ],
+  "evidence": "CVD라는 특수 공정 약어를 정확히 매칭하는 데는 약할 수 있습니다"
+ },
+ {
+  "qid": "q171",
+  "type": "content",
+  "query": "리랭커를 추가하면 생기는 트레이드오프",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "NbrN-NwKvuc",
+    "video_id": "616840e6-e8c7-4ed4-84a2-4468cb17d34d",
+    "start_ms": 860480,
+    "end_ms": 869000
+   }
+  ],
+  "evidence": "리랭커를 추가하면은 검색 정확도는 확실"
+ },
+ {
+  "qid": "q172",
+  "type": "proper",
+  "query": "Anthropic contextual retrieval 검색 실패율 감소 수치",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "NbrN-NwKvuc",
+    "video_id": "616840e6-e8c7-4ed4-84a2-4468cb17d34d",
+    "start_ms": 978480,
+    "end_ms": 994880
+   }
+  ],
+  "stt_error": true,
+  "evidence": "검색 실패율을 35% 줄였고 키워드 검색 기법인 BM25와 결합하면 49%"
+ },
+ {
+  "qid": "q173",
+  "type": "content",
+  "query": "코딩 에이전트에서 grep이 임베딩보다 나은 이유",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "NbrN-NwKvuc",
+    "video_id": "616840e6-e8c7-4ed4-84a2-4468cb17d34d",
+    "start_ms": 1244000,
+    "end_ms": 1258100
+   }
+  ],
+  "evidence": "그랩으로 정확한 문자열을 찾는 게 어 인베딩으로 비슷한 코드를 찾는 것보다 효과적인 건 당연합니다"
+ },
+ {
+  "qid": "q174",
+  "type": "content",
+  "query": "why Hilbert's energy conservation equations only worked for an empty universe",
+  "lang": "en",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "lcjdwSY2AzM",
+    "video_id": "61c0a6f7-4ce1-450d-8dcd-5fbc7d10f8ea",
+    "start_ms": 111800,
+    "end_ms": 130700
+   }
+  ],
+  "query_before": "Hilbert found the Bianchi identities only conserve energy in an empty universe",
+  "evidence": "They showed that energy was conserved, but only in a completely empty universe"
+ },
+ {
+  "qid": "q175",
+  "type": "cross_lang",
+  "query": "아인슈타인의 등가 원리 로켓 가속 예시",
+  "lang": "en",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "lcjdwSY2AzM",
+    "video_id": "61c0a6f7-4ce1-450d-8dcd-5fbc7d10f8ea",
+    "start_ms": 424440,
+    "end_ms": 433880
+   }
+  ],
+  "evidence": "If you were stuck in a rocket in outer space accelerating at 9.8 m/s squared, then it would be the exact same as if you were standing on the surface of Earth"
+ },
+ {
+  "qid": "q176",
+  "type": "content",
+  "query": "time translation symmetry implies conservation of energy",
+  "lang": "en",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "lcjdwSY2AzM",
+    "video_id": "61c0a6f7-4ce1-450d-8dcd-5fbc7d10f8ea",
+    "start_ms": 929280,
+    "end_ms": 934920
+   }
+  ],
+  "evidence": "The principle of conservation of energy is a direct consequence of time translation symmetry"
+ },
+ {
+  "qid": "q177",
+  "type": "cross_lang",
+  "query": "우주배경복사 광자는 에너지를 얼마나 잃었나",
+  "lang": "en",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "lcjdwSY2AzM",
+    "video_id": "61c0a6f7-4ce1-450d-8dcd-5fbc7d10f8ea",
+    "start_ms": 1039960,
+    "end_ms": 1042880
+   }
+  ],
+  "evidence": "It has lost 99.9% of its energy"
+ },
+ {
+  "qid": "q178",
+  "type": "paraphrase",
+  "query": "how the plumbing example shows a conserved quantity cannot appear or vanish",
+  "lang": "en",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "lcjdwSY2AzM",
+    "video_id": "61c0a6f7-4ce1-450d-8dcd-5fbc7d10f8ea",
+    "start_ms": 1213000,
+    "end_ms": 1252000
+   }
+  ],
+  "query_before": "water flowing in a pipe as an analogy for the continuity equation",
+  "evidence": "Together, the two terms cancel to give zero, which guarantees that no water is created or destroyed"
+ },
+ {
+  "qid": "q179",
+  "type": "proper",
+  "query": "Emmy Noether suspended after Hitler became chancellor in 1933",
+  "lang": "en",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "lcjdwSY2AzM",
+    "video_id": "61c0a6f7-4ce1-450d-8dcd-5fbc7d10f8ea",
+    "start_ms": 1401480,
+    "end_ms": 1420000
+   }
+  ],
+  "evidence": "when Hitler became Chancellor of Germany. The Nazis banned Jewish people from working at universities"
+ },
+ {
+  "qid": "q180",
+  "type": "cross_lang",
+  "query": "게이지 대칭이 전하 보존으로 이어지는 원리",
+  "lang": "en",
+  "topic": "culture",
+  "answers": [
+   {
+    "v": "lcjdwSY2AzM",
+    "video_id": "61c0a6f7-4ce1-450d-8dcd-5fbc7d10f8ea",
+    "start_ms": 1497000,
+    "end_ms": 1524500
+   }
+  ],
+  "evidence": "it leads to the conservation of electric charge"
+ },
+ {
+  "qid": "q181",
+  "type": "content",
+  "query": "tariff rates Trump announced on Canada, Mexico and China",
+  "lang": "en",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "3ypo-TrNyB0",
+    "video_id": "66d06d55-322c-4db3-956c-4ae686ef36a2",
+    "start_ms": 22600,
+    "end_ms": 31120
+   }
+  ],
+  "evidence": "A 25% tariff on imports from Canada and Mexico and an additional 10% on China"
+ },
+ {
+  "qid": "q182",
+  "type": "cross_lang",
+  "query": "트럼프가 관세를 부과하는 목적",
+  "lang": "en",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "3ypo-TrNyB0",
+    "video_id": "66d06d55-322c-4db3-956c-4ae686ef36a2",
+    "start_ms": 128200,
+    "end_ms": 184100
+   }
+  ],
+  "query_before": "트럼프가 관세로 무역적자를 줄이려는 이유",
+  "evidence": "He says it's about reducing the US trade deficit with other countries"
+ },
+ {
+  "qid": "q183",
+  "type": "cross_lang",
+  "query": "북미 자동차 부품이 국경을 몇 번 넘나드나",
+  "lang": "en",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "3ypo-TrNyB0",
+    "video_id": "66d06d55-322c-4db3-956c-4ae686ef36a2",
+    "start_ms": 266480,
+    "end_ms": 277920
+   }
+  ],
+  "evidence": "tends to travel across borders up to eight times"
+ },
+ {
+  "qid": "q184",
+  "type": "confusable",
+  "query": "관세를 국경 보안과 불법 이민 협상 수단으로 쓴 사례",
+  "lang": "en",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "3ypo-TrNyB0",
+    "video_id": "66d06d55-322c-4db3-956c-4ae686ef36a2",
+    "start_ms": 379200,
+    "end_ms": 388840
+   }
+  ],
+  "evidence": "Trump has used tariffs as a way to get better border security"
+ },
+ {
+  "qid": "q185",
+  "type": "content",
+  "query": "Trump on the European Union not taking American cars",
+  "lang": "en",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "3ypo-TrNyB0",
+    "video_id": "66d06d55-322c-4db3-956c-4ae686ef36a2",
+    "start_ms": 400000,
+    "end_ms": 422000
+   }
+  ],
+  "evidence": "They don't take our cars"
+ },
+ {
+  "qid": "q186",
+  "type": "paraphrase",
+  "query": "what reciprocal tariffs mean",
+  "lang": "en",
+  "topic": "econ",
+  "answers": [
+   {
+    "v": "3ypo-TrNyB0",
+    "video_id": "66d06d55-322c-4db3-956c-4ae686ef36a2",
+    "start_ms": 489840,
+    "end_ms": 491880
+   }
+  ],
+  "evidence": "If they charge us, we charge them"
+ },
+ {
+  "qid": "q187",
+  "type": "proper",
+  "query": "aiofiles는 블로킹 파일 IO를 어떻게 비동기로 처리하나",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "0DMJ5vljs-A",
+    "video_id": "f3298fda-805c-4ad2-8998-0aadee424b2a",
+    "start_ms": 283120,
+    "end_ms": 292080
+   }
+  ],
+  "evidence": "에이아이오 파일즈는 내부적으로 스레드 풀을 자주 사용하며"
+ },
+ {
+  "qid": "q189",
+  "type": "paraphrase",
+  "query": "용량 큰 자료를 작은 덩이로 나눠 받아 RAM을 아끼며 내려받는 요령",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "0DMJ5vljs-A",
+    "video_id": "f3298fda-805c-4ad2-8998-0aadee424b2a",
+    "start_ms": 581900,
+    "end_ms": 595000
+   }
+  ],
+  "query_before": "대용량 파일을 메모리 적게 쓰며 비동기로 다운로드하는 방법",
+  "evidence": "대용량 파일을 한 번에 로드하지 않고 데이터를 청크 작은 조각 단위로 받아서 파일에 비동기적으로 기록합니다"
+ },
+ {
+  "qid": "q190",
+  "type": "content",
+  "query": "asyncio.all_tasks를 운영 환경에서 조심해야 하는 이유",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "0DMJ5vljs-A",
+    "video_id": "f3298fda-805c-4ad2-8998-0aadee424b2a",
+    "start_ms": 856880,
+    "end_ms": 866520
+   }
+  ],
+  "stt_error": true,
+  "evidence": "이 API 는 디버깅 용도로 설계되었으므로"
+ },
+ {
+  "qid": "q191",
+  "type": "confusable",
+  "query": "파이썬 비동기 처리가 유리한 작업과 CPU 위주 작업의 대안",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "0DMJ5vljs-A",
+    "video_id": "f3298fda-805c-4ad2-8998-0aadee424b2a",
+    "start_ms": 883200,
+    "end_ms": 891200
+   }
+  ],
+  "query_before": "비동기는 IO 바운드에 강하고 CPU 바운드에는 약하다",
+  "evidence": "비동기 처리는 아이오 바운드 작업에 강하고"
+ },
+ {
+  "qid": "q192",
+  "type": "no_answer",
+  "query": "쿠버네티스 파드 오토스케일링 설정 방법",
+  "lang": null,
+  "topic": null,
+  "answers": []
+ },
+ {
+  "qid": "q193",
+  "type": "no_answer",
+  "query": "비트코인 반감기가 가격에 미치는 영향",
+  "lang": null,
+  "topic": null,
+  "answers": []
+ },
+ {
+  "qid": "q194",
+  "type": "no_answer",
+  "query": "React useEffect 의존성 배열 사용법",
+  "lang": null,
+  "topic": null,
+  "answers": []
+ },
+ {
+  "qid": "q195",
+  "type": "no_answer",
+  "query": "임진왜란 때 이순신의 한산도 대첩",
+  "lang": null,
+  "topic": null,
+  "answers": []
+ },
+ {
+  "qid": "q196",
+  "type": "no_answer",
+  "query": "부동산 전세 사기 예방 방법",
+  "lang": null,
+  "topic": null,
+  "answers": []
+ },
+ {
+  "qid": "q197",
+  "type": "no_answer",
+  "query": "how does CRISPR gene editing work",
+  "lang": null,
+  "topic": null,
+  "answers": []
+ },
+ {
+  "qid": "q198",
+  "type": "no_answer",
+  "query": "Rust ownership and borrow checker explained",
+  "lang": null,
+  "topic": null,
+  "answers": []
+ },
+ {
+  "qid": "q199",
+  "type": "no_answer",
+  "query": "공룡 멸종의 원인이 된 소행성 충돌",
+  "lang": null,
+  "topic": null,
+  "answers": []
+ },
+ {
+  "qid": "q200",
+  "type": "no_answer",
+  "query": "주택담보대출 DSR 규제 계산법",
+  "lang": null,
+  "topic": null,
+  "answers": []
+ },
+ {
+  "qid": "q201",
+  "type": "no_answer",
+  "query": "PostgreSQL VACUUM이 필요한 이유",
+  "lang": null,
+  "topic": null,
+  "answers": []
+ },
+ {
+  "qid": "q202",
+  "type": "no_answer",
+  "query": "블랙홀 사건의 지평선 근처 시간 지연",
+  "lang": null,
+  "topic": null,
+  "answers": []
+ },
+ {
+  "qid": "q203",
+  "type": "proper",
+  "query": "HTTP/3 QUIC 프로토콜의 장점",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [
+   {
+    "v": "eU-h4EY5tBI",
+    "video_id": "2b2c0af0-77b0-445c-b9fd-62df16171326",
+    "start_ms": 373000,
+    "end_ms": 387000
+   }
+  ]
+ },
+ {
+  "qid": "q204",
+  "type": "no_answer",
+  "query": "웹소켓이 HTTP 폴링보다 실시간 통신에 유리한 이유",
+  "lang": "ko",
+  "topic": "it",
+  "answers": [],
+  "note": "HTTP·TCP·asyncio 영상과 가까운 함정 질문. 26편 STT에 웹소켓 언급 없음"
+ }
+]
