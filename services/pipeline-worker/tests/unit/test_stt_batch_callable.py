@@ -399,6 +399,46 @@ class TestReversedWordOffsetRepair:
             )
 
 
+class TestKeptRangeFallback:
+    def _words(self) -> list[SimpleNamespace]:
+        return [
+            _word("a", 0.0, 5.0),
+            _word("b", 6.0, 2.0),
+            _word("c", 4.0, 7.0),
+        ]
+
+    def test_drops_unrepairable_words_owned_by_the_neighbor_part(self) -> None:
+        parsed = _parse_batch_recognize_response(
+            _response_with_words("tail error", self._words()),
+            "chirp_3",
+            trace_id="trace-kept-range",
+            kept_range_ms=(0, 3_000),
+        )
+
+        assert parsed["words"] == [{"text": "a", "start_ms": 0, "end_ms": 5000}]
+
+    def test_still_fails_when_unrepairable_words_are_inside_kept_range(self) -> None:
+        with pytest.raises(ExternalAIAdapterError, match="word time offsets are invalid"):
+            _parse_batch_recognize_response(
+                _response_with_words("inner error", self._words()),
+                "chirp_3",
+                trace_id="trace-kept-range-inner",
+                kept_range_ms=(0, 10_000),
+            )
+
+    def test_keeps_all_words_when_repair_succeeds(self) -> None:
+        words = [_word("a", 0.0, 1.0), _word("b", 9.0, 9.5)]
+
+        parsed = _parse_batch_recognize_response(
+            _response_with_words("clean", words),
+            "chirp_3",
+            trace_id="trace-kept-range-clean",
+            kept_range_ms=(0, 3_000),
+        )
+
+        assert [word["text"] for word in parsed["words"]] == ["a", "b"]
+
+
 def test_parse_batch_recognize_response_wraps_invalid_duration_values() -> None:
     result = _result_with_words("Hello.", [_word_with_invalid_start_offset("Hello.", 1.0)])
     response = SimpleNamespace(

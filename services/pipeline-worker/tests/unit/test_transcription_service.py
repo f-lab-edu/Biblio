@@ -315,3 +315,39 @@ async def test_retryable_failure_at_delivery_limit_marks_part_failed() -> None:
 
     assert result.outcome == "FAILED"
     assert repository.failures == [(41, "UNAVAILABLE")]
+
+
+@pytest.mark.asyncio
+async def test_passes_part_relative_kept_range_to_stt() -> None:
+    context = _context()
+    repository = _Repository(
+        TranscriptionInput(
+            audio_gcs_path="audio/part-000.flac",
+            start_ms=0,
+            end_ms=300_000,
+        )
+    )
+    received: list[object] = []
+
+    async def client(audio_uri: str, trace_id: str, *, kept_range_ms=None):
+        del audio_uri, trace_id
+        received.append(kept_range_ms)
+        return {
+            "stt_model_version": "chirp_3",
+            "segments": [{"text": "안녕.", "start_ms": 3_000, "end_ms": 3_500}],
+            "words": [{"text": "안녕.", "start_ms": 3_000, "end_ms": 3_500}],
+        }
+
+    service = TranscriptionService(
+        repository=repository,
+        storage=InMemoryStorageClient({"audio/part-000.flac": b"flac"}),
+        stt=GoogleSTTAdapter(client, max_retries=0),
+        max_delivery_attempts=3,
+        part_duration_ms=300_000,
+        overlap_ms=5_000,
+    )
+
+    result = await service.execute(context)
+
+    assert result.outcome == "SUCCEEDED"
+    assert received == [(0, 297_500)]

@@ -12,8 +12,10 @@ from loguru import logger
 
 from src.infra.ai.google_stt_adapter import (
     ExternalAIAdapterError,
+    KeptRangeMs,
     STTCallable,
     TranscriptWordDTO,
+    is_word_in_range,
     segments_from_words,
 )
 from src.infra.ai.word_offset_repairer import (
@@ -114,7 +116,56 @@ def _normalize_word(word: Any, trace_id: str) -> TranscriptWordDTO:
     return TranscriptWordDTO(text=text, start_ms=start_ms, end_ms=end_ms)
 
 
-def _parse_batch_recognize_response(response: Any, stt_model_version: str, trace_id: str = "") -> dict:
+def _repair_file_words(
+    words: list[TranscriptWordDTO],
+    trace_id: str,
+    kept_range_ms: KeptRangeMs | None,
+) -> list[TranscriptWordDTO]:
+    """Repair word offsets; if that fails, retry with only the words this part keeps.
+
+    Words in the overlap that the neighboring part owns are dropped at merge time anyway,
+    so a broken offset there must not fail the whole part.
+    """
+    try:
+        return WordOffsetRepairer(trace_id).repair(words)
+    except UnrepairableWordOffsetsError as exc:
+        full_repair_error = exc
+    kept_words = (
+        [word for word in words if is_word_in_range(word, kept_range_ms)]
+        if kept_range_ms is not None
+        else words
+    )
+    if len(kept_words) == len(words):
+        raise _stt_parse_error(
+            "STT word time offsets are invalid", trace_id
+        ) from full_repair_error
+    _log_words_outside_kept_range(trace_id, kept_range_ms, len(words) - len(kept_words))
+    try:
+        return WordOffsetRepairer(trace_id).repair(kept_words)
+    except UnrepairableWordOffsetsError as exc:
+        raise _stt_parse_error("STT word time offsets are invalid", trace_id) from exc
+
+
+def _log_words_outside_kept_range(
+    trace_id: str,
+    kept_range_ms: KeptRangeMs | None,
+    dropped_word_count: int,
+) -> None:
+    logger.bind(
+        log_schema_version=2,
+        event_name="stt.word_offsets.outside_kept_range_dropped",
+        trace_id=trace_id,
+        kept_range_ms=kept_range_ms,
+        dropped_word_count=dropped_word_count,
+    ).warning("stt.word_offsets.outside_kept_range_dropped")
+
+
+def _parse_batch_recognize_response(
+    response: Any,
+    stt_model_version: str,
+    trace_id: str = "",
+    kept_range_ms: KeptRangeMs | None = None,
+) -> dict:
     normalized_words: list[TranscriptWordDTO] = []
     for uri, file_result in response.results.items():
         _raise_for_file_result_error(uri, file_result, trace_id)
@@ -133,11 +184,7 @@ def _parse_batch_recognize_response(response: Any, stt_model_version: str, trace
             if text and not words:
                 raise _stt_parse_error("STT word time offsets missing", trace_id)
             file_words.extend(_normalize_word(word, trace_id) for word in words)
-        try:
-            repaired_words = WordOffsetRepairer(trace_id).repair(file_words)
-        except UnrepairableWordOffsetsError as exc:
-            raise _stt_parse_error("STT word time offsets are invalid", trace_id) from exc
-        normalized_words.extend(repaired_words)
+        normalized_words.extend(_repair_file_words(file_words, trace_id, kept_range_ms))
     normalized_words.sort(key=lambda word: word.start_ms)
     segments = segments_from_words(normalized_words)
     return {
@@ -246,7 +293,11 @@ def build_stt_callable(
         except Exception as exc:
             raise _map_google_error(exc, trace_id=trace_id, stage="operation") from exc
 
-    async def stt_callable(audio_uri: str, trace_id: str) -> dict:
+    async def stt_callable(
+        audio_uri: str,
+        trace_id: str,
+        kept_range_ms: KeptRangeMs | None = None,
+    ) -> dict:
         started_at = perf_counter()
         logger.bind(
             log_schema_version=2,
@@ -267,7 +318,12 @@ def build_stt_callable(
                 failure_code=type(exc).__name__,
             ).error("stt.request.failed")
             raise
-        result = _parse_batch_recognize_response(response, model, trace_id=trace_id)
+        result = _parse_batch_recognize_response(
+            response,
+            model,
+            trace_id=trace_id,
+            kept_range_ms=kept_range_ms,
+        )
         duration_ms = (perf_counter() - started_at) * 1000
         logger.bind(
             log_schema_version=2,
