@@ -43,7 +43,7 @@ TERMINAL_STATUSES = {"READY", "FAILED"}
 POLL_INTERVAL_SEC = 30
 POLL_TIMEOUT_SEC = 3 * 60 * 60
 # core-api가 돌려주는 저장 경로: 영문·숫자·_·.·/·- 로만 이뤄지고 -로 시작하지 않는다
-STORAGE_PATH_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
+STORAGE_PATH_PATTERN = re.compile(r"\w[\w./-]*", re.ASCII)
 
 
 class ApiCallError(RuntimeError):
@@ -237,8 +237,8 @@ def log(message: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--selection", type=eval_artifact_path, default=DEFAULT_SELECTION)
-    parser.add_argument("--state", type=eval_artifact_path, default=DEFAULT_STATE)
+    parser.add_argument("--selection", default=str(DEFAULT_SELECTION))
+    parser.add_argument("--state", default=str(DEFAULT_STATE))
     parser.add_argument("--project-title", default="eval-v1")
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--only")
@@ -255,11 +255,13 @@ def main() -> None:
         signed_url_check(client, project_id)
         return
 
-    state = json.loads(args.state.read_text()) if args.state.exists() else {"project_id": project_id, "videos": {}}
-    items = select_items(json.loads(args.selection.read_text()), args)
+    state_path = eval_artifact_path(args.state)
+    selection_path = eval_artifact_path(args.selection)
+    state = json.loads(state_path.read_text()) if state_path.exists() else {"project_id": project_id, "videos": {}}
+    items = select_items(json.loads(selection_path.read_text()), args)
     if args.batch:
-        submit_pending(client, project_id, items, state, args.state)
-        failed = wait_all(client, items, state, args.state)
+        submit_pending(client, project_id, items, state, state_path)
+        failed = wait_all(client, items, state, state_path)
         log(f"완료: {len(items) - len(failed)}편 READY, {len(failed)}편 FAILED {failed}")
         sys.exit(2 if failed else 0)
     for item in items:
@@ -269,7 +271,7 @@ def main() -> None:
             continue
         log(f"{youtube_id}: 등록 시작 ({item['duration_sec']}초) {item['title'][:40]}")
         state["videos"][youtube_id] = register_one(client, project_id, item)
-        args.state.write_text(json.dumps(state, ensure_ascii=False, indent=2))
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2))
         log(f"{youtube_id}: {state['videos'][youtube_id]}")
         if state["videos"][youtube_id]["status"] == "FAILED":
             log("FAILED가 나와 멈춥니다. 원인을 확인한 뒤 다시 실행하세요.")

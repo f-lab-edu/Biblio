@@ -238,7 +238,7 @@ def load_queue(list_file: Path) -> list[str]:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="후보 영상을 받아 GCS에 올린다.")
-    parser.add_argument("--list", type=eval_artifact_path, required=True, help="다운로드 목록 JSON (artifacts/eval-candidates 아래)")
+    parser.add_argument("--list", required=True, help="다운로드 목록 JSON (artifacts/eval-candidates 아래)")
     parser.add_argument("--max-videos", type=int, default=DEFAULT_MAX_VIDEOS)
     parser.add_argument("--max-total-gb", type=float, default=DEFAULT_MAX_TOTAL_GB)
     return parser.parse_args()
@@ -248,7 +248,7 @@ def main() -> int:
     args = parse_args()
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     state = RunState()
-    pending = [video_id for video_id in load_queue(args.list) if not state.is_finished(video_id)]
+    pending = [video_id for video_id in load_queue(eval_artifact_path(args.list)) if not state.is_finished(video_id)]
     log(f"시작: 남은 {len(pending)}편, 이미 완료 {state.uploaded_count()}편, 상한 {args.max_videos}편/{args.max_total_gb}GB")
     try:
         run_queue(pending, state, args.max_videos, int(args.max_total_gb * 1e9))

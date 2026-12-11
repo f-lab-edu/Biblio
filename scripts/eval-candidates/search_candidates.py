@@ -166,7 +166,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="유튜브 검색으로 평가셋 후보 정보를 모은다.")
     parser.add_argument("--topic", type=topic_name, required=True, help="it, culture, econ 등 결과 파일 이름")
     parser.add_argument("--query", action="append", default=[], help="검색어 (여러 번 지정 가능)")
-    parser.add_argument("--queries-file", type=eval_artifact_path, help="검색어를 한 줄에 하나씩 적은 파일 (artifacts/eval-candidates 아래)")
+    parser.add_argument("--queries-file", help="검색어를 한 줄에 하나씩 적은 파일 (artifacts/eval-candidates 아래)")
     parser.add_argument("--per-query", type=int, default=15, help="검색어당 결과 수 (기본 15)")
     parser.add_argument("--newest-first", action="store_true", help="올해 업로드된 동영상만 검색 (2025년 영상은 관련도 검색으로 찾는다)")
     return parser.parse_args()
@@ -176,7 +176,7 @@ def main() -> int:
     args = parse_args()
     queries = list(args.query)
     if args.queries_file:
-        queries += [line.strip() for line in args.queries_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        queries += [line.strip() for line in eval_artifact_path(args.queries_file).read_text(encoding="utf-8").splitlines() if line.strip()]
     if not queries:
         print("검색어가 없습니다.", file=sys.stderr)
         return 1
