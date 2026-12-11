@@ -31,7 +31,16 @@ from pathlib import Path
 
 from yt_dlp import YoutubeDL
 
-from yt_common import GCS_PREFIX, MAX_HEIGHT, OUTPUT_DIR, ErrorKind, classify_error, ydl_base_options
+from yt_common import (
+    GCS_PREFIX,
+    MAX_HEIGHT,
+    OUTPUT_DIR,
+    ErrorKind,
+    classify_error,
+    eval_artifact_path,
+    require_youtube_id,
+    ydl_base_options,
+)
 
 STATE_FILE = OUTPUT_DIR / "download_state.json"
 WORK_DIR = OUTPUT_DIR / ".download_tmp"
@@ -139,6 +148,16 @@ def upload_to_gcs(video_dir: Path) -> None:
     subprocess.run(["gcloud", "storage", "cp", *files, f"{GCS_PREFIX}/"], check=True, capture_output=True, text=True)
 
 
+def wait_after_bot_signal(video_id: str, state: RunState, error: Exception) -> None:
+    """차단 신호가 연속 상한에 닿으면 실행을 멈추고, 아니면 정해진 시간만큼 기다린다."""
+    count = state.note_bot()
+    if count >= MAX_CONSECUTIVE_BOT:
+        raise StopRun(f"차단 신호 {count}번 연속: {video_id}", EXIT_BOT_STOP) from error
+    wait = BOT_BACKOFF_SEC[count - 1]
+    log(f"[{video_id}] 차단 신호({count}번 연속). {wait // 60}분 대기 후 재시도")
+    time.sleep(wait)
+
+
 def download_with_retries(video_id: str, video_dir: Path, state: RunState) -> Path | None:
     """오류 종류에 따라 재시도·건너뛰기·중단을 정한다. 건너뛰면 None을 돌려준다."""
     network_retries = 0
@@ -149,12 +168,7 @@ def download_with_retries(video_id: str, video_dir: Path, state: RunState) -> Pa
             message = str(error)
             kind = classify_error(message)
             if kind == ErrorKind.BOT:
-                count = state.note_bot()
-                if count >= MAX_CONSECUTIVE_BOT:
-                    raise StopRun(f"차단 신호 {count}번 연속: {video_id}", EXIT_BOT_STOP) from error
-                wait = BOT_BACKOFF_SEC[count - 1]
-                log(f"[{video_id}] 차단 신호({count}번 연속). {wait // 60}분 대기 후 재시도")
-                time.sleep(wait)
+                wait_after_bot_signal(video_id, state, error)
                 continue
             if kind == ErrorKind.NETWORK and network_retries < MAX_NETWORK_RETRIES:
                 network_retries += 1
@@ -219,12 +233,12 @@ def run_queue(pending: list[str], state: RunState, max_videos: int, max_bytes: i
 def load_queue(list_file: Path) -> list[str]:
     items = json.loads(list_file.read_text(encoding="utf-8"))
     items.sort(key=lambda item: item.get("priority", 99))
-    return [item["video_id"] for item in items]
+    return [require_youtube_id(item["video_id"]) for item in items]
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="후보 영상을 받아 GCS에 올린다.")
-    parser.add_argument("--list", type=Path, required=True, help="다운로드 목록 JSON")
+    parser.add_argument("--list", type=eval_artifact_path, required=True, help="다운로드 목록 JSON (artifacts/eval-candidates 아래)")
     parser.add_argument("--max-videos", type=int, default=DEFAULT_MAX_VIDEOS)
     parser.add_argument("--max-total-gb", type=float, default=DEFAULT_MAX_TOTAL_GB)
     return parser.parse_args()

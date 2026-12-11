@@ -5,18 +5,23 @@ from __future__ import annotations
 import fcntl
 import json
 import random
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-OUTPUT_DIR = REPO_ROOT / "artifacts" / "eval-candidates" / "2026-12"
+EVAL_ARTIFACT_ROOT = (REPO_ROOT / "artifacts" / "eval-candidates").resolve()
+OUTPUT_DIR = EVAL_ARTIFACT_ROOT / "2026-12"
 EXCLUDE_IDS_FILE = OUTPUT_DIR / "exclude_video_ids.txt"
 THROTTLE_STATE_FILE = OUTPUT_DIR / ".throttle_state.json"
 THROTTLE_LOCK_FILE = OUTPUT_DIR / ".throttle.lock"
 
 GCS_PREFIX = "gs://biblio-perf-ed2d3cb0-video/eval-candidates"
 MAX_HEIGHT = 720
+
+# YouTube 영상 ID: 영문·숫자·_·- 11자
+YOUTUBE_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{11}")
 
 # 후보 조건 (계획서 D10, 8.1)
 MIN_UPLOAD_DATE = "20250101"
@@ -40,6 +45,21 @@ PERMANENT_MARKERS = (
     "this live event",
 )
 NETWORK_MARKERS = ("timed out", "connection reset", "temporary failure", "network is unreachable", "read operation timed out")
+
+
+def eval_artifact_path(raw_path: str) -> Path:
+    """명령줄로 받은 경로를 정규화하고, artifacts/eval-candidates 밖이면 중단한다."""
+    resolved = Path(raw_path).resolve()
+    if not resolved.is_relative_to(EVAL_ARTIFACT_ROOT):
+        raise SystemExit(f"경로는 {EVAL_ARTIFACT_ROOT} 아래여야 한다: {resolved}")
+    return resolved
+
+
+def require_youtube_id(value: str) -> str:
+    """파일에서 읽은 영상 ID가 YouTube ID 형식인지 확인한다. 명령 인자에 넣기 전에 쓴다."""
+    if not YOUTUBE_ID_PATTERN.fullmatch(value):
+        raise ValueError(f"YouTube 영상 ID 형식이 아니다: {value!r}")
+    return value
 
 
 @dataclass(frozen=True)

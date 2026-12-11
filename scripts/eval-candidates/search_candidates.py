@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -26,6 +27,7 @@ from yt_common import (
     OUTPUT_DIR,
     ErrorKind,
     classify_error,
+    eval_artifact_path,
     load_excluded_ids,
     report_bot_signal,
     wait_for_request_slot,
@@ -33,6 +35,7 @@ from yt_common import (
 )
 
 RAW_DIR = OUTPUT_DIR / "raw"
+TOPIC_PATTERN = re.compile(r"[a-z0-9_-]+")
 DESCRIPTION_LIMIT = 600
 MAX_BOT_RETRIES = 3
 SEARCH_RESULTS_URL = "https://www.youtube.com/results"
@@ -152,11 +155,18 @@ def collect_for_query(
     return passed, checked
 
 
+def topic_name(value: str) -> str:
+    """결과 파일 이름으로 쓰이므로 영문 소문자·숫자·_·-만 받는다."""
+    if not TOPIC_PATTERN.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"topic은 영문 소문자·숫자·_·-만 쓴다: {value!r}")
+    return value
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="유튜브 검색으로 평가셋 후보 정보를 모은다.")
-    parser.add_argument("--topic", required=True, help="it, culture, econ 등 결과 파일 이름")
+    parser.add_argument("--topic", type=topic_name, required=True, help="it, culture, econ 등 결과 파일 이름")
     parser.add_argument("--query", action="append", default=[], help="검색어 (여러 번 지정 가능)")
-    parser.add_argument("--queries-file", type=Path, help="검색어를 한 줄에 하나씩 적은 파일")
+    parser.add_argument("--queries-file", type=eval_artifact_path, help="검색어를 한 줄에 하나씩 적은 파일 (artifacts/eval-candidates 아래)")
     parser.add_argument("--per-query", type=int, default=15, help="검색어당 결과 수 (기본 15)")
     parser.add_argument("--newest-first", action="store_true", help="올해 업로드된 동영상만 검색 (2025년 영상은 관련도 검색으로 찾는다)")
     return parser.parse_args()

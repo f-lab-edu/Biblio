@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import secrets
 import subprocess
 import sys
@@ -30,9 +31,10 @@ from datetime import datetime, timezone
 from http.cookiejar import CookieJar
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_SELECTION = REPO_ROOT / "artifacts/eval-candidates/2026-12/selected_30.json"
-DEFAULT_STATE = REPO_ROOT / "artifacts/eval-candidates/2026-12/registration.json"
+from yt_common import OUTPUT_DIR, eval_artifact_path, require_youtube_id
+
+DEFAULT_SELECTION = OUTPUT_DIR / "selected_30.json"
+DEFAULT_STATE = OUTPUT_DIR / "registration.json"
 ACCOUNT_FILE = Path.home() / ".config/biblio-local/eval_account.json"
 API_BASE = "http://localhost:8080/api/v1"
 BUCKET = "biblio-perf-ed2d3cb0-video"
@@ -40,6 +42,8 @@ AUTH_COOKIE_NAME = "biblio_access_token"
 TERMINAL_STATUSES = {"READY", "FAILED"}
 POLL_INTERVAL_SEC = 30
 POLL_TIMEOUT_SEC = 3 * 60 * 60
+# core-api가 돌려주는 저장 경로: 영문·숫자·_·.·/·- 로만 이뤄지고 -로 시작하지 않는다
+STORAGE_PATH_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
 
 
 class ApiCallError(RuntimeError):
@@ -110,7 +114,16 @@ def find_or_create_project(client: ApiClient, title: str) -> str:
     return client.call("POST", "/projects", {"title": title})["id"]
 
 
+def require_storage_path(storage_path: str) -> str:
+    """API 응답의 저장 경로가 gcloud 인자로 넣어도 되는 형식인지 확인한다."""
+    if not STORAGE_PATH_PATTERN.fullmatch(storage_path) or ".." in storage_path.split("/"):
+        raise ValueError(f"저장 경로 형식이 아니다: {storage_path!r}")
+    return storage_path
+
+
 def copy_into_storage_path(youtube_id: str, storage_path: str) -> None:
+    youtube_id = require_youtube_id(youtube_id)
+    storage_path = require_storage_path(storage_path)
     source = f"gs://{BUCKET}/eval-candidates/{youtube_id}.mp4"
     target = f"gs://{BUCKET}/{storage_path}"
     subprocess.run(["gcloud", "storage", "cp", source, target, "--quiet"], check=True)
@@ -224,8 +237,8 @@ def log(message: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--selection", type=Path, default=DEFAULT_SELECTION)
-    parser.add_argument("--state", type=Path, default=DEFAULT_STATE)
+    parser.add_argument("--selection", type=eval_artifact_path, default=DEFAULT_SELECTION)
+    parser.add_argument("--state", type=eval_artifact_path, default=DEFAULT_STATE)
     parser.add_argument("--project-title", default="eval-v1")
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--only")
