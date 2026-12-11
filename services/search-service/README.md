@@ -70,8 +70,11 @@ X-Trace-Id: <UUID4>  (선택, 없으면 서버에서 생성)
 | `EMBEDDING_API_URL` | Y | - | Managed Embedding Endpoint 기본 URL |
 | `GCP_PROJECT_ID` | N* | - | Vertex AI 프로젝트 (*gemini provider 사용 시 필수) |
 | `GCP_LOCATION` | N | `us-central1` | Vertex AI 리전 |
-| `LLM_PROVIDER` | N | `gemini` | `gemini` 또는 `mock` |
+| `LLM_PROVIDER` | N | `gemini` | `gemini`, `claude`, `mock` |
 | `GEMINI_MODEL_NAME` | N | `gemini-2.0-flash` | Gemini 모델 이름 |
+| `CLAUDE_MODEL_NAME` | N* | - | Claude 모델 이름 (*claude provider 사용 시 필수, 예: `claude-haiku-5-5`) |
+| `ANTHROPIC_API_KEY` | N | - | Claude API 키. 비우면 SDK 기본 인증(`ant auth login` 프로필)을 쓴다 |
+| `LLM_EFFORT` | N | `low` | Claude 추론 깊이 (`low`~`max`) |
 | `SEARCH_TOP_K` | N | `20` | FTS/ANN 각 후보 수 |
 | `FINAL_TOP_K` | N | `5` | RRF 병합 후 최종 컨텍스트 수 |
 | `RRF_K` | N | `60` | RRF 상수 k |
@@ -116,6 +119,7 @@ poetry run pytest tests/integration/
 
 1. 필수 환경 변수 (`JWT_SECRET_KEY`, `DATABASE_URL`, `EMBEDDING_API_URL`) 설정 확인
 2. `LLM_PROVIDER=gemini` 사용 시 `GCP_PROJECT_ID`, `GCP_LOCATION`, Vertex AI ADC/서비스 계정 credential 확인
+   `LLM_PROVIDER=claude` 사용 시 `CLAUDE_MODEL_NAME`, `ANTHROPIC_API_KEY` 확인
 3. 대상 DB에 `video`, `chunk`, `vector_index_entry` 스키마와 pgvector 확장 존재 확인
 4. Embedding endpoint 도달 가능 여부 확인
 5. Reverse Proxy가 `/api/v1/search`를 Search Service로 라우팅하며 `Authorization`, `X-Trace-Id` 헤더 보존 확인

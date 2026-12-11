@@ -1,10 +1,11 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-LLMProvider = Literal["gemini", "mock"]
+LLMProvider = Literal["gemini", "claude", "mock"]
+LLMEffort = Literal["low", "medium", "high", "xhigh", "max"]
 CookieSameSite = Literal["lax", "strict", "none"]
 
 
@@ -44,6 +45,11 @@ class Settings(BaseSettings):
     # LLM provider
     llm_provider: LLMProvider = Field(default="gemini", alias="LLM_PROVIDER")
     gemini_model_name: str = Field(default="", alias="GEMINI_MODEL_NAME")
+    # Claude: 키를 비워 두면 SDK 기본 방식(ANTHROPIC_API_KEY 환경변수, ant auth login 프로필)으로 인증한다
+    claude_model_name: str = Field(default="", alias="CLAUDE_MODEL_NAME")
+    anthropic_api_key: SecretStr | None = Field(default=None, alias="ANTHROPIC_API_KEY")
+    # Claude 전용. 답변 생성은 깊은 추론이 필요 없어 기본값을 low로 둔다
+    llm_effort: LLMEffort = Field(default="low", alias="LLM_EFFORT")
     llm_temperature: float = Field(
         default=0.2,
         alias="LLM_TEMPERATURE",

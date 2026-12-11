@@ -16,7 +16,7 @@ from src.infra.db.search_repository import (
     ServingSearchTargets,
 )
 from src.infra.embedding.client import EmbeddingClient
-from src.infra.llm.base import LLMAdapter, LLMAdapterError
+from src.infra.llm.base import LLMAdapter, LLMAdapterError, LLMGenerationResult
 from src.middlewares.error_handler import (
     ApiError,
     NoVideosUploadedError,
@@ -364,8 +364,8 @@ class SearchOrchestrator:
         with timings.measure("prompt_build"):
             prompt = self._build_prompt(query, ordered_records)
 
-        llm_text = await self._call_llm(prompt, context.trace_id, timings)
-        return self._parse_answer(llm_text, prompt.context_count, context.trace_id)
+        llm_result = await self._call_llm(prompt, context.trace_id, timings)
+        return self._parse_answer(llm_result.text, prompt.context_count, context.trace_id)
 
     @staticmethod
     def _build_prompt(
@@ -384,7 +384,7 @@ class SearchOrchestrator:
         prompt: _LLMPrompt,
         trace_id: str,
         timings: SearchTimingRecorder,
-    ) -> str:
+    ) -> LLMGenerationResult:
         try:
             with timings.measure("llm"):
                 llm_result = await self._llm_adapter.generate(
@@ -394,7 +394,7 @@ class SearchOrchestrator:
             if exc.retryable:
                 raise ServiceUnavailableError(exc.message) from exc
             raise ApiError(exc.message) from exc
-        return llm_result.text
+        return llm_result
 
     def _parse_answer(
         self,
