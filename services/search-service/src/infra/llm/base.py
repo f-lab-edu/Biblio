@@ -31,7 +31,7 @@ class LLMAdapterError(Exception):
         retryable: bool,
     ) -> None:
         super().__init__(message)
-        self.code = code  # TIMEOUT, RATE_LIMITED, UNAVAILABLE, AUTH_ERROR, INTERNAL_ERROR
+        self.code = code  # TIMEOUT, RATE_LIMITED, UNAVAILABLE, AUTH_ERROR, REFUSED, INTERNAL_ERROR
         self.message = message
         self.retryable = retryable
 
