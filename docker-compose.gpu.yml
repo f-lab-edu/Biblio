@@ -1,0 +1,15 @@
+# 로컬에서 임베딩 서버를 NVIDIA GPU로 실행할 때 docker-compose.yml 위에 얹는 설정.
+# 사용: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d managed-embedding-endpoint
+# 운영 배포 이미지는 TORCH_VARIANT 기본값(cpu)으로 빌드되므로 이 파일의 영향을 받지 않는다.
+services:
+  managed-embedding-endpoint:
+    build:
+      args:
+        TORCH_VARIANT: cu126
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

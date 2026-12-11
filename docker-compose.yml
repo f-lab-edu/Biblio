@@ -40,6 +40,8 @@ services:
       MODEL_ARTIFACT_PATH: ${EMBEDDING_MODEL_ARTIFACT_PATH:-BAAI/bge-m3}
       PORT: "8000"
       MODEL_CACHE_DIR: /home/appuser/.cache/huggingface
+      # 문서 청크가 512토큰에서 잘리지 않게 GCP 배치 임베딩 서버(terraform embedding_batch_max_length)와 같은 1024로 맞춘다.
+      EMBEDDING_MAX_LENGTH: ${EMBEDDING_MAX_LENGTH:-1024}
     ports:
       - "8081:8000"
     volumes:
