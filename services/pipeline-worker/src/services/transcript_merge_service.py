@@ -1,10 +1,29 @@
 from dataclasses import dataclass
 
 from src.infra.ai.google_stt_adapter import (
+    KeptRangeMs,
     STTTranscriptionResult,
     TranscriptWordDTO,
+    is_word_in_range,
     segments_from_words,
 )
+
+
+def ownership_range_ms(
+    *,
+    start_ms: int,
+    end_ms: int,
+    previous_end_ms: int | None,
+    next_start_ms: int | None,
+) -> KeptRangeMs:
+    """Return the video-time range a part owns when overlapping parts are merged.
+
+    Each overlap is split at its midpoint: the earlier part keeps the first half
+    and the later part keeps the second half.
+    """
+    lower_ms = 0 if previous_end_ms is None else (start_ms + previous_end_ms) / 2
+    upper_ms = end_ms if next_start_ms is None else (next_start_ms + end_ms) / 2
+    return lower_ms, upper_ms
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,23 +74,17 @@ class TranscriptMergeService:
         previous_part: AudioPart | None,
         next_part: AudioPart | None,
     ) -> list[TranscriptWordDTO]:
-        lower_bound = (
-            0
-            if previous_part is None
-            else (part.start_ms + previous_part.end_ms) / 2
-        )
-        upper_bound = (
-            part.end_ms
-            if next_part is None
-            else (next_part.start_ms + part.end_ms) / 2
+        owned_range = ownership_range_ms(
+            start_ms=part.start_ms,
+            end_ms=part.end_ms,
+            previous_end_ms=previous_part.end_ms if previous_part is not None else None,
+            next_start_ms=next_part.start_ms if next_part is not None else None,
         )
         owned_words: list[TranscriptWordDTO] = []
         for word in relative_words:
             global_word = self._to_global_word(word, part.start_ms, duration_ms)
-            midpoint = (global_word.start_ms + global_word.end_ms) / 2
-            if midpoint < lower_bound or midpoint >= upper_bound:
-                continue
-            owned_words.append(global_word)
+            if is_word_in_range(global_word, owned_range):
+                owned_words.append(global_word)
         return owned_words
 
     @staticmethod

@@ -16,8 +16,36 @@ from src.services.normalization_service import (
     PersistedNormalizationPart,
     plan_frame_candidates,
     plan_normalization_parts,
+    planned_neighbor_boundaries_ms,
 )
 from src.utils.workdir import WorkdirManager
+
+
+class TestPlannedNeighborBoundaries:
+    def test_matches_neighbors_from_the_part_plan(self) -> None:
+        parts = plan_normalization_parts(
+            video_id=uuid4(),
+            pipeline_run_id=uuid4(),
+            duration_ms=650_000,
+            part_duration_ms=300_000,
+            overlap_ms=5_000,
+        )
+
+        boundaries = [
+            planned_neighbor_boundaries_ms(
+                part_index=part.part_index,
+                end_ms=part.end_ms,
+                part_duration_ms=300_000,
+                overlap_ms=5_000,
+            )
+            for part in parts
+        ]
+
+        assert boundaries == [
+            (None, parts[1].start_ms),
+            (parts[0].end_ms, parts[2].start_ms),
+            (parts[1].end_ms, None),
+        ]
 
 
 class TestPlanNormalizationParts:

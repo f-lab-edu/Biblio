@@ -56,7 +56,22 @@ class ExternalAIAdapterError(Exception):
         return f"{self.provider}:{self.code}:{self.message}"
 
 
-STTCallable = Callable[[str, str], Awaitable[dict[str, Any] | STTTranscriptionResult]]
+# (audio_uri, trace_id) 위치 인자 두 개를 받는다. 조각이 실제로 맡는 구간이 있으면
+# kept_range_ms 키워드 인자(조각 기준 시작·끝 ms)를 추가로 받는다.
+STTCallable = Callable[..., Awaitable[dict[str, Any] | STTTranscriptionResult]]
+
+# 조각이 맡는 구간. 조각 기준 ms이며 시작은 포함, 끝은 제외한다.
+KeptRangeMs = tuple[float, float]
+
+
+def is_word_in_range(word: TranscriptWordDTO, kept_range_ms: KeptRangeMs) -> bool:
+    """Return True when the word midpoint falls in [start, end) of the range.
+
+    Shared by part merging and STT repair fallback so both use one ownership rule.
+    """
+    lower_ms, upper_ms = kept_range_ms
+    midpoint = (word.start_ms + word.end_ms) / 2
+    return lower_ms <= midpoint < upper_ms
 
 
 def segments_from_words(words: list[TranscriptWordDTO]) -> list[TranscriptSegmentDTO]:
@@ -106,7 +121,13 @@ class GoogleSTTAdapter:
         self._sleep = sleep
         self._jitter = jitter
 
-    async def transcribe(self, *, audio_uri: str, trace_id: str) -> STTTranscriptionResult:
+    async def transcribe(
+        self,
+        *,
+        audio_uri: str,
+        trace_id: str,
+        kept_range_ms: KeptRangeMs | None = None,
+    ) -> STTTranscriptionResult:
         if not audio_uri.startswith("gs://"):
             raise ExternalAIAdapterError(
                 code="INVALID_REQUEST",
@@ -119,7 +140,7 @@ class GoogleSTTAdapter:
         last_error: ExternalAIAdapterError | None = None
         for attempt in range(self._max_retries + 1):
             try:
-                response = await self._client(audio_uri, trace_id)
+                response = await self._call_client(audio_uri, trace_id, kept_range_ms)
                 return self._normalize(response, trace_id)
             except (asyncio.TimeoutError, TimeoutError):
                 last_error = ExternalAIAdapterError(
@@ -152,6 +173,16 @@ class GoogleSTTAdapter:
 
         assert last_error is not None
         raise last_error
+
+    async def _call_client(
+        self,
+        audio_uri: str,
+        trace_id: str,
+        kept_range_ms: KeptRangeMs | None,
+    ) -> dict[str, Any] | STTTranscriptionResult:
+        if kept_range_ms is None:
+            return await self._client(audio_uri, trace_id)
+        return await self._client(audio_uri, trace_id, kept_range_ms=kept_range_ms)
 
     def _normalize(self, response: dict[str, Any] | STTTranscriptionResult, trace_id: str) -> STTTranscriptionResult:
         if isinstance(response, STTTranscriptionResult):

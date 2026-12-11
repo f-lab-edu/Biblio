@@ -312,6 +312,8 @@ async def create_production_bootstrap(settings: Settings) -> None:
         storage=storage_client,
         stt=stt_adapter,
         max_delivery_attempts=settings.stage_max_delivery_attempts,
+        part_duration_ms=settings.audio_part_duration_sec * 1000,
+        overlap_ms=settings.audio_part_overlap_sec * 1000,
     )
     enrichment_repository = SqlAlchemyEnrichmentRepository(
         session_factory=session_factory,

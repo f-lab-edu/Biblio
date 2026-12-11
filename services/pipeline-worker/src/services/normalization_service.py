@@ -209,6 +209,25 @@ def plan_normalization_parts(
     return parts
 
 
+def planned_neighbor_boundaries_ms(
+    *,
+    part_index: int,
+    end_ms: int,
+    part_duration_ms: int,
+    overlap_ms: int,
+) -> tuple[int | None, int | None]:
+    """Return (previous part end, next part start) under plan_normalization_parts rules.
+
+    The video length is not known at transcription time. A part that ends before its
+    nominal end is the last part. A part that ends exactly at its nominal end is treated
+    as having a next part.
+    """
+    previous_end_ms = part_index * part_duration_ms if part_index else None
+    nominal_end_ms = (part_index + 1) * part_duration_ms
+    next_start_ms = nominal_end_ms - overlap_ms if end_ms == nominal_end_ms else None
+    return previous_end_ms, next_start_ms
+
+
 def plan_frame_candidates(
     *,
     video_id: UUID,

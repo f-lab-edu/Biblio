@@ -5,7 +5,11 @@ from typing import Any
 
 from loguru import logger
 
-from src.infra.ai.google_stt_adapter import ExternalAIAdapterError, GoogleSTTAdapter
+from src.infra.ai.google_stt_adapter import (
+    ExternalAIAdapterError,
+    GoogleSTTAdapter,
+    KeptRangeMs,
+)
 from src.infra.db.transcription_repository import (
     TranscriptionInput,
     TranscriptionRepository,
@@ -17,6 +21,8 @@ from src.services.transcription_artifact import (
     TranscriptionArtifact,
     transcription_result_path,
 )
+from src.services.normalization_service import planned_neighbor_boundaries_ms
+from src.services.transcript_merge_service import ownership_range_ms
 from src.telemetry.pipeline_events import work_log_context_from_message
 
 
@@ -28,11 +34,15 @@ class TranscriptionService:
         storage: StorageClient,
         stt: GoogleSTTAdapter,
         max_delivery_attempts: int,
+        part_duration_ms: int | None = None,
+        overlap_ms: int = 0,
     ) -> None:
         self._repository = repository
         self._storage = storage
         self._stt = stt
         self._max_delivery_attempts = max_delivery_attempts
+        self._part_duration_ms = part_duration_ms
+        self._overlap_ms = overlap_ms
 
     async def execute(self, context: StageDispatchContext) -> StageHandlerResult:
         message = context.message
@@ -129,6 +139,7 @@ class TranscriptionService:
         result = await self._stt.transcribe(
             audio_uri=self._storage.object_uri(input_record.audio_gcs_path),
             trace_id=str(message.trace_id),
+            kept_range_ms=self._kept_range_ms(message.part_index, input_record),
         )
         artifact = TranscriptionArtifact.from_result(
             pipeline_run_id=message.pipeline_run_id,
@@ -159,6 +170,28 @@ class TranscriptionService:
             segment_count=len(artifact.segments),
         ).info("transcription.result.uploaded")
         return artifact, False
+
+    def _kept_range_ms(
+        self,
+        part_index: int,
+        input_record: TranscriptionInput,
+    ) -> KeptRangeMs | None:
+        """Return the part-relative range this part keeps after merging, if known."""
+        if self._part_duration_ms is None:
+            return None
+        previous_end_ms, next_start_ms = planned_neighbor_boundaries_ms(
+            part_index=part_index,
+            end_ms=input_record.end_ms,
+            part_duration_ms=self._part_duration_ms,
+            overlap_ms=self._overlap_ms,
+        )
+        lower_ms, upper_ms = ownership_range_ms(
+            start_ms=input_record.start_ms,
+            end_ms=input_record.end_ms,
+            previous_end_ms=previous_end_ms,
+            next_start_ms=next_start_ms,
+        )
+        return lower_ms - input_record.start_ms, upper_ms - input_record.start_ms
 
     async def _load_existing_artifact(
         self,
