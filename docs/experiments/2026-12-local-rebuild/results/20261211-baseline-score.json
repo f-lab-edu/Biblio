@@ -1,0 +1,42 @@
+{
+  "overall": {
+    "count": 191,
+    "recall@5": 0.9791,
+    "mrr": 0.8544
+  },
+  "by_type": {
+    "confusable": {
+      "count": 16,
+      "recall@5": 0.9375,
+      "mrr": 0.7344
+    },
+    "content": {
+      "count": 94,
+      "recall@5": 0.9894,
+      "mrr": 0.8777
+    },
+    "cross_lang": {
+      "count": 12,
+      "recall@5": 1.0,
+      "mrr": 0.9167
+    },
+    "paraphrase": {
+      "count": 32,
+      "recall@5": 1.0,
+      "mrr": 0.7948
+    },
+    "proper": {
+      "count": 37,
+      "recall@5": 0.9459,
+      "mrr": 0.8784
+    }
+  },
+  "no_answer_count": 12,
+  "missing_results": [],
+  "misses": [
+    "q014",
+    "q103",
+    "q121",
+    "q153"
+  ]
+}
