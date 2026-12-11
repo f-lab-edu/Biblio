@@ -98,6 +98,15 @@ def describe_llm(settings: Settings) -> dict:
                 "location": settings.gcp_location,
             },
         }
+    if settings.llm_provider == "claude":
+        return {
+            "llm_provider": "claude",
+            "model": settings.claude_model_name,
+            "generation": {
+                "effort": settings.llm_effort,
+                "max_output_tokens": settings.llm_max_output_tokens,
+            },
+        }
     return {"llm_provider": settings.llm_provider, "model": None, "generation": {}}
 
 
@@ -151,18 +160,19 @@ async def answer_one(
     """운영과 같은 프롬프트·호출·파싱으로 답변을 만든다. 원문 응답을 남기려고 단계를 나눠 부른다."""
     if not ordered_records:
         return {"contexts": [], "raw_llm_text": None, "answer": None, "used_refs": [], "format_ok": None,
-                "llm_ms": None, "error": "no_retrieval_results"}
+                "llm_ms": None, "input_tokens": None, "output_tokens": None, "error": "no_retrieval_results"}
 
     timings = SearchTimingRecorder(context)
     prompt = orchestrator._build_prompt(query, ordered_records)
     started_at = perf_counter()
-    raw_llm_text = None
+    llm_result = None
     try:
-        raw_llm_text = await orchestrator._call_llm(prompt, context.trace_id, timings)
-        answer, used_refs = orchestrator._parse_answer(raw_llm_text, prompt.context_count, context.trace_id)
+        llm_result = await orchestrator._call_llm(prompt, context.trace_id, timings)
+        answer, used_refs = orchestrator._parse_answer(llm_result.text, prompt.context_count, context.trace_id)
         error = None
     except ApiError as exc:
         answer, used_refs, error = None, [], f"{type(exc).__name__}: {exc}"
+    raw_llm_text = llm_result.text if llm_result else None
     return {
         "contexts": serialize_contexts(ordered_records),
         "raw_llm_text": raw_llm_text,
@@ -170,6 +180,8 @@ async def answer_one(
         "used_refs": used_refs,
         "format_ok": is_format_ok(raw_llm_text),
         "llm_ms": round((perf_counter() - started_at) * 1000, 1),
+        "input_tokens": llm_result.input_tokens if llm_result else None,
+        "output_tokens": llm_result.output_tokens if llm_result else None,
         "error": error,
     }
 
