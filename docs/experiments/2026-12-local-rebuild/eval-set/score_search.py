@@ -8,6 +8,7 @@
 
 채점 규칙
 - 검색 결과 하나가 정답 구간 중 하나와 같은 영상이고 시간이 겹치면 맞힌 것으로 본다.
+- `--start-tolerance-sec`를 주면 더 엄격하게, 결과 시작 시각이 정답 시작 N초 전부터 정답 끝 사이일 때만 맞힌 것으로 본다.
 - 정답이 여러 영상에 있으면 어느 영상을 찾아도 맞힌 것이다.
 - no_answer 질문은 Recall·MRR 계산에서 빼고 개수만 따로 센다.
 """
@@ -39,6 +40,13 @@ class Span:
             and other.start_ms < self.end_ms
         )
 
+    def starts_near(self, answer: Span, tolerance_ms: int) -> bool:
+        """결과를 시작 시각부터 재생하면 tolerance_ms 안에 정답 구간에 닿는지 본다."""
+        return (
+            self.video_id == answer.video_id
+            and answer.start_ms - tolerance_ms <= self.start_ms <= answer.end_ms
+        )
+
 
 @dataclass(frozen=True)
 class QuestionScore:
@@ -68,20 +76,28 @@ def load_results(path: Path) -> dict[str, list[Span]]:
     return results
 
 
-def first_hit_rank(answers: list[Span], ranked: list[Span]) -> int | None:
+def is_hit(result: Span, answer: Span, start_tolerance_ms: int | None) -> bool:
+    if start_tolerance_ms is None:
+        return result.overlaps(answer)
+    return result.starts_near(answer, start_tolerance_ms)
+
+
+def first_hit_rank(answers: list[Span], ranked: list[Span], start_tolerance_ms: int | None) -> int | None:
     for rank, result in enumerate(ranked, start=1):
-        if any(result.overlaps(answer) for answer in answers):
+        if any(is_hit(result, answer, start_tolerance_ms) for answer in answers):
             return rank
     return None
 
 
-def score_questions(questions: list[dict], results: dict[str, list[Span]]) -> list[QuestionScore]:
+def score_questions(
+    questions: list[dict], results: dict[str, list[Span]], start_tolerance_ms: int | None
+) -> list[QuestionScore]:
     scores = []
     for question in questions:
         if question["type"] == NO_ANSWER_TYPE:
             continue
         answers = [to_span(answer) for answer in question["answers"]]
-        rank = first_hit_rank(answers, results.get(question["qid"], []))
+        rank = first_hit_rank(answers, results.get(question["qid"], []), start_tolerance_ms)
         scores.append(QuestionScore(question["qid"], question["type"], rank))
     return scores
 
@@ -99,8 +115,10 @@ def summarize(scores: list[QuestionScore], recall_k: int) -> dict:
     }
 
 
-def build_report(questions: list[dict], results: dict[str, list[Span]], recall_k: int) -> dict:
-    scores = score_questions(questions, results)
+def build_report(
+    questions: list[dict], results: dict[str, list[Span]], recall_k: int, start_tolerance_ms: int | None
+) -> dict:
+    scores = score_questions(questions, results, start_tolerance_ms)
     by_type: dict[str, list[QuestionScore]] = defaultdict(list)
     for score in scores:
         by_type[score.question_type].append(score)
@@ -119,11 +137,18 @@ def main() -> None:
     parser.add_argument("results", help="검색 결과 JSONL 경로")
     parser.add_argument("--questions", default=str(DEFAULT_QUESTIONS), help="평가 질문 JSON 경로")
     parser.add_argument("--k", type=int, default=DEFAULT_RECALL_K, help="Recall@k의 k")
+    parser.add_argument(
+        "--start-tolerance-sec",
+        type=float,
+        default=None,
+        help="지정하면 결과 시작 시각이 정답 시작 전 이 초 이내 ~ 정답 끝 사이일 때만 맞힘으로 본다",
+    )
     args = parser.parse_args()
 
+    tolerance_ms = None if args.start_tolerance_sec is None else round(args.start_tolerance_sec * 1000)
     questions = json.loads(repo_path(args.questions).read_text(encoding="utf-8"))
     results = load_results(repo_path(args.results))
-    report = build_report(questions, results, args.k)
+    report = build_report(questions, results, args.k, tolerance_ms)
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 

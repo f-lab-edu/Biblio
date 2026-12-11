@@ -32,5 +32,6 @@ python3 docs/experiments/2026-12-local-rebuild/eval-set/score_search.py <검색 
 
 - 검색 결과 한 줄 형식: `{"qid": "q001", "results": [{"video_id": "...", "start_ms": 0, "end_ms": 1000}, ...]}` (순위 순서)
 - 맞힘 판정: 결과 구간이 정답 구간과 같은 영상이고 시간이 겹치면 맞힌 것으로 본다.
+- `--start-tolerance-sec N`: 결과 시작 시각이 정답 시작 N초 전부터 정답 끝 사이일 때만 맞힌 것으로 본다(정답 시각으로 바로 데려다주는지 보는 엄격한 기준).
 - 출력: 전체·유형별 Recall@k와 MRR, 못 맞힌 질문 목록, 결과가 없는 질문 목록
 - no_answer 질문은 Recall·MRR에서 빼고 개수만 센다. no_answer를 어떻게 판정할지는 검색 경로를 정한 뒤 정한다.
