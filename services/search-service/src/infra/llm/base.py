@@ -10,9 +10,14 @@ from dataclasses import dataclass
 
 @dataclass(slots=True)
 class LLMGenerationResult:
-    """Raw LLM output containing <ANSWER> and <USED_REFS_JSON> blocks."""
+    """Raw LLM output containing <ANSWER> and <USED_REFS_JSON> blocks.
+
+    Token counts are filled when the provider reports usage (None otherwise).
+    """
 
     text: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 class LLMAdapterError(Exception):
