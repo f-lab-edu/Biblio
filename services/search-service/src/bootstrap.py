@@ -10,6 +10,7 @@ from src.infra.db.search_repository import SearchRepository
 from src.infra.db.session import create_engine, create_session_factory
 from src.infra.embedding.client import EmbeddingClient
 from src.infra.llm.base import LLMAdapter
+from src.infra.llm.claude_adapter import ClaudeLLMAdapter
 from src.infra.llm.gemini_adapter import GeminiLLMAdapter
 from src.infra.llm.mock_adapter import MockLLMAdapter
 from src.services.serving_targets import ServingSearchTargetProvider
@@ -30,10 +31,26 @@ def _build_llm_adapter(settings: Settings) -> LLMAdapter:
             temperature=settings.llm_temperature,
             max_output_tokens=settings.llm_max_output_tokens,
         )
+    if settings.llm_provider == "claude":
+        return _build_claude_adapter(settings)
     if settings.llm_provider == "mock":
         return MockLLMAdapter()
 
     raise ValueError(f"Unsupported LLM_PROVIDER: {settings.llm_provider}")
+
+
+def _build_claude_adapter(settings: Settings) -> ClaudeLLMAdapter:
+    if not settings.claude_model_name:
+        raise ValueError("CLAUDE_MODEL_NAME is required when LLM_PROVIDER=claude")
+    api_key = settings.anthropic_api_key
+    return ClaudeLLMAdapter(
+        model_name=settings.claude_model_name,
+        api_key=api_key.get_secret_value() if api_key else None,
+        timeout_sec=settings.llm_timeout_sec,
+        max_retries=settings.llm_max_retries,
+        max_output_tokens=settings.llm_max_output_tokens,
+        effort=settings.llm_effort,
+    )
 
 
 def build_production_container(settings: Settings) -> DependencyContainer:

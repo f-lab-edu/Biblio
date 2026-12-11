@@ -69,6 +69,42 @@ class TestBuildLLMAdapter:
         with pytest.raises(ValueError, match="GEMINI_MODEL_NAME"):
             _build_llm_adapter(settings)
 
+    def test_claude_provider(self) -> None:
+        settings = _make_settings(
+            LLM_PROVIDER="claude",
+            CLAUDE_MODEL_NAME="claude-haiku-5-5",
+            ANTHROPIC_API_KEY="test-key",
+            LLM_TIMEOUT_SEC="20",
+            LLM_MAX_OUTPUT_TOKENS="1024",
+            LLM_EFFORT="medium",
+        )
+        with patch("src.bootstrap.ClaudeLLMAdapter") as adapter_cls:
+            adapter_cls.return_value = object()
+            adapter = _build_llm_adapter(settings)
+
+        assert adapter is adapter_cls.return_value
+        adapter_cls.assert_called_once_with(
+            model_name="claude-haiku-5-5",
+            api_key="test-key",
+            timeout_sec=20,
+            max_retries=1,
+            max_output_tokens=1024,
+            effort="medium",
+        )
+
+    def test_claude_without_api_key_uses_sdk_default_auth(self) -> None:
+        settings = _make_settings(LLM_PROVIDER="claude", CLAUDE_MODEL_NAME="claude-haiku-5-5")
+        with patch("src.bootstrap.ClaudeLLMAdapter") as adapter_cls:
+            _build_llm_adapter(settings)
+
+        assert adapter_cls.call_args.kwargs["api_key"] is None
+        assert adapter_cls.call_args.kwargs["effort"] == "low"
+
+    def test_claude_without_model_name_raises(self) -> None:
+        settings = _make_settings(LLM_PROVIDER="claude", CLAUDE_MODEL_NAME="")
+        with pytest.raises(ValueError, match="CLAUDE_MODEL_NAME"):
+            _build_llm_adapter(settings)
+
     def test_unsupported_provider_raises(self) -> None:
         # Need to bypass Literal validation for this test
         settings = _make_settings(LLM_PROVIDER="mock")

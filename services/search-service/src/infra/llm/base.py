@@ -10,9 +10,14 @@ from dataclasses import dataclass
 
 @dataclass(slots=True)
 class LLMGenerationResult:
-    """Raw LLM output containing <ANSWER> and <USED_REFS_JSON> blocks."""
+    """Raw LLM output containing <ANSWER> and <USED_REFS_JSON> blocks.
+
+    Token counts are filled when the provider reports usage (None otherwise).
+    """
 
     text: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 class LLMAdapterError(Exception):
@@ -26,7 +31,7 @@ class LLMAdapterError(Exception):
         retryable: bool,
     ) -> None:
         super().__init__(message)
-        self.code = code  # TIMEOUT, RATE_LIMITED, UNAVAILABLE, AUTH_ERROR, INTERNAL_ERROR
+        self.code = code  # TIMEOUT, RATE_LIMITED, UNAVAILABLE, AUTH_ERROR, REFUSED, INTERNAL_ERROR
         self.message = message
         self.retryable = retryable
 
