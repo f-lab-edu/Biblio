@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -6,6 +7,8 @@ import pytest
 from src.infra.ai.google_stt_adapter import (
     ExternalAIAdapterError,
     GoogleSTTAdapter,
+    STTTranscriptionResult,
+    TranscriptSegmentDTO,
 )
 from src.infra.db.transcription_repository import (
     TranscriptionCommitDecision,
@@ -267,6 +270,41 @@ async def test_retryable_failure_is_left_for_redelivery_before_limit() -> None:
         await service.execute(context)
 
     assert repository.failures == []
+
+
+@pytest.mark.asyncio
+async def test_invalid_timestamp_fails_without_requesting_another_delivery() -> None:
+    client = AsyncMock(return_value=STTTranscriptionResult(
+        stt_model_version="chirp_3",
+        segments=[TranscriptSegmentDTO("역순", 100, 10)],
+    ))
+    repository = _Repository(_input())
+    service = TranscriptionService(
+        repository=repository,
+        storage=InMemoryStorageClient(),
+        stt=GoogleSTTAdapter(client, max_retries=3),
+        max_delivery_attempts=3,
+    )
+    result = await service.execute(_context())
+    assert result.outcome == "FAILED"
+    assert repository.failures == [(41, "INVALID_TRANSCRIPTION_TIMESTAMP")]
+    client.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_over_limit_delivery_never_calls_provider() -> None:
+    calls = []
+    repository = _Repository(_input())
+    service = TranscriptionService(
+        repository=repository,
+        storage=InMemoryStorageClient(),
+        stt=_adapter(calls=calls),
+        max_delivery_attempts=3,
+    )
+    result = await service.execute(_context(read_count=4))
+    assert result.outcome == "FAILED"
+    assert repository.failures == [(41, "DELIVERY_LIMIT_EXCEEDED")]
+    assert not calls
 
 
 @pytest.mark.asyncio

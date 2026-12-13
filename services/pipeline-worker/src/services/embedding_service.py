@@ -9,6 +9,7 @@ from src.infra.ai.embedding_client import EmbeddingBatchResult
 from src.infra.ai.google_stt_adapter import ExternalAIAdapterError
 from src.infra.queue.consumer import StageDispatchContext, StageHandlerResult
 from src.schemas.messages import EmbedBatchMessage
+from src.services.stage_delivery import execute_stage
 from src.telemetry.pipeline_events import (
     PipelineWorkLogContext,
     emit_pipeline_work_event,
@@ -94,6 +95,16 @@ class EmbeddingBatchService:
         message = context.message
         if not isinstance(message, EmbedBatchMessage):
             raise TypeError("EMBED_BATCH handler received a different message type")
+        return await execute_stage(
+            context,
+            max_delivery_attempts=self._max_delivery_attempts,
+            execute=lambda: self._execute(context, message),
+            fail=self._repository.fail,
+        )
+
+    async def _execute(
+        self, context: StageDispatchContext, message: EmbedBatchMessage,
+    ) -> StageHandlerResult:
         log_context = work_log_context_from_message(
             message,
             message_id=context.message_id,
@@ -107,15 +118,12 @@ class EmbeddingBatchService:
             return StageHandlerResult("SKIPPED", reason="stale_after_claim")
 
         started_at = perf_counter()
-        try:
-            result = await self._embedding.embed_texts(
-                [chunk.enriched_text for chunk in input_record.chunks],
-                trace_id=str(message.trace_id),
-                model_version=input_record.model_version,
-            )
-            self._validate_result(message, input_record, result)
-        except Exception as error:
-            return await self._handle_failure(context, error=error)
+        result = await self._embedding.embed_texts(
+            [chunk.enriched_text for chunk in input_record.chunks],
+            trace_id=str(message.trace_id),
+            model_version=input_record.model_version,
+        )
+        self._validate_result(message, input_record, result)
         endpoint_ms = (perf_counter() - started_at) * 1000
 
         decision = await self._repository.complete(
@@ -167,31 +175,6 @@ class EmbeddingBatchService:
                 provider="embedding-endpoint",
                 retryable=False,
             )
-
-    async def _handle_failure(
-        self,
-        context: StageDispatchContext,
-        *,
-        error: Exception,
-    ) -> StageHandlerResult:
-        message = context.message
-        assert isinstance(message, EmbedBatchMessage)
-        retryable = not isinstance(error, ExternalAIAdapterError) or error.retryable
-        if retryable and context.read_count < self._max_delivery_attempts:
-            raise error
-        failure_code = (
-            error.code
-            if isinstance(error, ExternalAIAdapterError)
-            else type(error).__name__
-        )
-        failed = await self._repository.fail(
-            message,
-            message_id=context.message_id,
-            failure_code=failure_code,
-        )
-        if not failed:
-            return StageHandlerResult("SKIPPED", reason="stale_during_failure")
-        return StageHandlerResult("FAILED", failure_code=failure_code)
 
     @staticmethod
     def _emit_video_completed_events(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +14,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.infra.ai.google_stt_adapter import TranscriptWordDTO
+from src.infra.ai.retry_policy import delivery_delay_seconds, is_retryable, stage_failure_code
 from src.infra.db.models import (
     PipelineAudioPartModel,
     PipelineChunkWorkModel,
@@ -21,6 +23,7 @@ from src.infra.db.models import (
     TranscriptSegmentModel,
     VideoModel,
 )
+from src.infra.db.pipeline_work_repository import PipelineWorkRepository
 from src.infra.db.release_repository import EmbeddingTarget
 from src.infra.storage.client import StorageClient
 from src.services.chunking_service import SentenceFragment
@@ -78,12 +81,46 @@ class TranscriptAssemblyCoordinator:
         service: TranscriptAssemblyService,
         target_provider: IngestTargetProvider,
         fallback_embedding_model_version: str,
+        max_attempts: int = 3,
     ) -> None:
         self._session_factory = session_factory
         self._storage = storage
         self._service = service
         self._target_provider = target_provider
         self._fallback_embedding_model_version = fallback_embedding_model_version
+        self._max_attempts = max_attempts
+
+    async def recover_pending(self, trace_id: UUID) -> int:
+        # 마지막 조각 또는 정규화 커밋 직후 프로세스가 종료되면 조립을 다시 호출할 메시지가 없다.
+        query = (
+            select(PipelineRunModel.id)
+            .join(VideoModel, VideoModel.id == PipelineRunModel.video_id)
+            .join(
+                PipelineAudioPartModel,
+                (PipelineAudioPartModel.pipeline_run_id == PipelineRunModel.id)
+                & (PipelineAudioPartModel.part_index == PipelineRunModel.next_part_index),
+            )
+            .where(
+                PipelineRunModel.is_active.is_(True),
+                PipelineRunModel.normalization_completed.is_(True),
+                PipelineRunModel.assembly_completed.is_(False),
+                VideoModel.status != "DELETING",
+                PipelineAudioPartModel.status == "COMPLETED",
+                PipelineAudioPartModel.result_ref.is_not(None),
+            )
+        )
+        async with self._session_factory() as session:
+            run_ids = (await session.scalars(query)).all()
+        recovered = 0
+        for run_id in run_ids:
+            try:
+                decision = await self.advance(pipeline_run_id=run_id, trace_id=trace_id)
+                recovered += int(decision.advanced)
+            except Exception:
+                logger.bind(pipeline_run_id=str(run_id), trace_id=str(trace_id)).exception(
+                    "assembly.recovery.failed"
+                )
+        return recovered
 
     async def advance(
         self,
@@ -107,6 +144,7 @@ class TranscriptAssemblyCoordinator:
             attempt = await self._advance_once(
                 pipeline_run_id=pipeline_run_id,
                 work_id=work_id,
+                trace_id=trace_id,
             )
             if attempt.decision.reason != "cursor_or_run_changed":
                 return self._emit_decision(
@@ -133,12 +171,46 @@ class TranscriptAssemblyCoordinator:
         *,
         pipeline_run_id: UUID,
         work_id: UUID,
+        trace_id: UUID,
     ) -> AssemblyAttempt:
-        snapshot = await self._load_snapshot(pipeline_run_id)
-        if snapshot is None:
-            return AssemblyAttempt(
-                AssemblyDecision(False, "inactive_or_no_contiguous_parts")
+        for attempt in range(1, self._max_attempts + 1):
+            snapshot = await self._load_snapshot(pipeline_run_id)
+            if snapshot is None:
+                return AssemblyAttempt(
+                    AssemblyDecision(False, "inactive_or_no_contiguous_parts")
+                )
+            try:
+                decision = await self._apply_snapshot(snapshot, work_id)
+            except Exception as error:
+                logger.bind(
+                    pipeline_run_id=str(pipeline_run_id), trace_id=str(trace_id),
+                    failure_code=stage_failure_code(error), attempt=attempt,
+                ).exception("assembly.attempt.failed")
+                if is_retryable(error) and attempt < self._max_attempts:
+                    await asyncio.sleep(delivery_delay_seconds(attempt))
+                    continue
+                decision = await self._fail_snapshot(snapshot, trace_id, stage_failure_code(error))
+            return AssemblyAttempt(decision, (snapshot.next_part_index, snapshot.next_chunk_index))
+        raise ValueError("Assembly max_attempts must be positive")
+
+    async def _fail_snapshot(
+        self, snapshot: AssemblySnapshot, trace_id: UUID, failure_code: str,
+    ) -> AssemblyDecision:
+        async with self._session_factory.begin() as session:
+            video = await session.get(VideoModel, snapshot.video_id, with_for_update=True)
+            run = await session.get(PipelineRunModel, snapshot.pipeline_run_id, with_for_update=True)
+            if not self._can_persist(video, run, snapshot):
+                return AssemblyDecision(False, "cursor_or_run_changed")
+            assert video is not None and run is not None
+            await PipelineWorkRepository.fail_run(
+                session, video, run,
+                stage="ASSEMBLE_CHUNKS", failure_code=failure_code, trace_id=trace_id,
             )
+        return AssemblyDecision(False, "failed")
+
+    async def _apply_snapshot(
+        self, snapshot: AssemblySnapshot, work_id: UUID,
+    ) -> AssemblyDecision:
         artifacts = await self._load_artifacts(snapshot.ready_parts)
         progress = self._service.advance(
             all_parts=snapshot.parts,
@@ -153,11 +225,7 @@ class TranscriptAssemblyCoordinator:
         target = await self._target_provider.get_online_ingest_target(
             fallback_model_version=self._fallback_embedding_model_version,
         )
-        decision = await self._persist(snapshot, progress, target, work_id)
-        return AssemblyAttempt(
-            decision,
-            (snapshot.next_part_index, snapshot.next_chunk_index),
-        )
+        return await self._persist(snapshot, progress, target, work_id)
 
     async def _load_snapshot(self, pipeline_run_id: UUID) -> AssemblySnapshot | None:
         async with self._session_factory() as session:

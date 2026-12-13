@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from src.infra.ai.vision_adapter import VisionResult
@@ -164,6 +165,26 @@ async def test_deletion_after_vision_discards_new_keyframe() -> None:
     assert result.outcome == "SKIPPED"
     assert expected_ref not in storage.objects
     assert expected_ref in storage.deleted_paths
+
+
+@pytest.mark.asyncio
+async def test_invalid_vision_request_is_not_retried_at_either_layer() -> None:
+    repository = _Repository(_input())
+    request = httpx.Request("POST", "https://vision.invalid/")
+    vision = _Vision(error=httpx.HTTPStatusError(
+        "invalid request", request=request, response=httpx.Response(400),
+    ))
+    service = EnrichmentService(
+        repository=repository,
+        storage=InMemoryStorageClient({_input().frame_ref: b"jpeg"}),
+        vision=vision,
+        vision_max_retries=3,
+        max_delivery_attempts=3,
+    )
+    result = await service.execute(_context())
+    assert result.outcome == "FAILED"
+    assert len(vision.paths) == 1
+    assert repository.failures == [(71, "HTTPStatusError")]
 
 
 @pytest.mark.asyncio

@@ -8,6 +8,7 @@ from typing import Any, Literal, Protocol
 
 from loguru import logger
 
+from src.infra.ai.retry_policy import delivery_delay_seconds, stage_failure_code
 from src.infra.queue.broker import BrokerClient, BrokerMessage
 from src.schemas.messages import (
     MessageEnvelope,
@@ -149,15 +150,17 @@ class PipelineWorkerConsumer:
                 started_at=started_at,
                 queue_wait_ms=queue_wait_ms,
             )
-            claim = await self._claim_stage_message(context)
-            if not claim.should_execute:
-                await broker.ack(queue_name, message.receipt_handle)
-                return True
-            await self._dispatch_stage_message(
-                queue_message,
-                context,
-                state_changed_at=getattr(claim, "state_changed_at", None),
-            )
+            try:
+                claim = await self._claim_stage_message(context)
+                if claim.should_execute:
+                    await self._dispatch_stage_message(
+                        queue_message,
+                        context,
+                        state_changed_at=getattr(claim, "state_changed_at", None),
+                    )
+            except Exception:
+                await broker.retry(queue_name, message, delivery_delay_seconds(message.read_ct))
+                raise
         else:
             await self._dispatch(queue_message, queue_message)
         await broker.ack(queue_name, message.receipt_handle)
@@ -336,7 +339,4 @@ class PipelineWorkerConsumer:
 
     @staticmethod
     def _failure_code(error: Exception) -> str:
-        code = getattr(error, "code", None)
-        if isinstance(code, str) and code.isupper():
-            return code
-        return type(error).__name__
+        return stage_failure_code(error)

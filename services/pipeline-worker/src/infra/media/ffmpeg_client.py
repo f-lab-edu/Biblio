@@ -3,8 +3,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from src.services.pipeline_errors import InvalidStageInput
+
 
 RunnerType = Callable[..., object]
+
+
+class MissingAudioStream(InvalidStageInput):
+    code = "MISSING_AUDIO_STREAM"
 
 
 @dataclass
@@ -40,7 +46,9 @@ class FFmpegClient:
             return self.runner(command, check=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             raise RuntimeError("media command timed out") from None
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as error:
+            if "-vn" in command and "does not contain any stream" in str(error.stderr):
+                raise MissingAudioStream("media has no audio stream") from None
             raise RuntimeError("media command failed") from None
 
     def probe_duration_ms(self, input_file: Path | str, timeout: float = 30.0) -> int:
@@ -65,9 +73,9 @@ class FFmpegClient:
         try:
             duration_sec = float(duration_text)
         except ValueError as exc:
-            raise RuntimeError(f"ffprobe returned an invalid duration: {duration_text!r}") from exc
+            raise InvalidStageInput(f"ffprobe returned an invalid duration: {duration_text!r}") from exc
         if duration_sec < 0:
-            raise RuntimeError(f"ffprobe returned a negative duration: {duration_text!r}")
+            raise InvalidStageInput(f"ffprobe returned a negative duration: {duration_text!r}")
         return round(duration_sec * 1000)
 
     def extract_audio(self, input_file: Path | str, output_file: Path | str, timeout: float = 120.0) -> None:
@@ -91,7 +99,7 @@ class FFmpegClient:
             "flac",
             str(output_file),
         ]
-        self._run(command, timeout)
+        self._run(command, timeout, capture_output=True)
 
     def extract_audio_part(
         self,
@@ -128,7 +136,7 @@ class FFmpegClient:
             "flac",
             str(output_file),
         ]
-        self._run(command, timeout)
+        self._run(command, timeout, capture_output=True)
 
     def extract_frame_candidate(
         self,

@@ -10,6 +10,7 @@ from loguru import logger
 
 from src.infra.storage.client import MediaInput
 from src.schemas.messages import NormalizeVideoMessage
+from src.services.pipeline_errors import InvalidStageInput
 
 
 def _normalization_log(message: NormalizeVideoMessage):
@@ -145,6 +146,7 @@ class NormalizationResultRepository(Protocol):
         pipeline_run_id: UUID,
         total_part_count: int,
         total_frame_count: int,
+        trace_id: UUID,
     ) -> bool: ...
 
 
@@ -359,6 +361,7 @@ class NormalizationService:
                 pipeline_run_id=message.pipeline_run_id,
                 total_part_count=len(parts),
                 total_frame_count=len(frames),
+                trace_id=message.trace_id,
             )
             if not completed:
                 await self._discard_if_inactive(message, uploaded_paths)
@@ -389,11 +392,11 @@ class NormalizationService:
                 pending.append(planned)
                 continue
             if found_pending:
-                raise RuntimeError(
+                raise InvalidStageInput(
                     "Persisted audio parts must form a contiguous prefix"
                 )
             if persisted.status in {"FAILED", "CANCELLED"}:
-                raise RuntimeError("Normalization cannot resume a terminal audio part")
+                raise InvalidStageInput("Normalization cannot resume a terminal audio part")
             identity_changed = (
                 persisted.start_ms != planned.start_ms
                 or persisted.end_ms != planned.end_ms
@@ -401,7 +404,7 @@ class NormalizationService:
                 or persisted.stt_model_version != self._stt_model_version
             )
             if identity_changed:
-                raise RuntimeError("Audio part identity changed during retry")
+                raise InvalidStageInput("Audio part identity changed during retry")
         return pending
 
     @staticmethod
@@ -421,11 +424,11 @@ class NormalizationService:
                 pending.append(planned)
                 continue
             if found_pending:
-                raise RuntimeError(
+                raise InvalidStageInput(
                     "Persisted frame candidates must form a contiguous prefix"
                 )
             if persisted != planned:
-                raise RuntimeError("Frame candidate identity changed during retry")
+                raise InvalidStageInput("Frame candidate identity changed during retry")
         return pending
 
     def _plan_parts(

@@ -1,6 +1,7 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from loguru import logger
 
@@ -22,14 +23,18 @@ class PipelineRecoveryCoordinator:
         repository: PipelineWorkRepository,
         scheduler: PipelineWorkScheduler,
         policies: tuple[StageRecoveryPolicy, ...],
+        recover_assembly: Callable[[UUID], Awaitable[int]] | None = None,
     ) -> None:
         self._repository = repository
         self._scheduler = scheduler
         self._policies = policies
+        self._recover_assembly = recover_assembly
 
     async def recover_once(self) -> int:
         recovered_total = 0
         trace_id = uuid4()
+        if self._recover_assembly is not None:
+            recovered_total += await self._recover_assembly(trace_id)
         for policy in self._policies:
             recovered = await self._repository.recover_stale_dispatched_work(
                 policy.stage,

@@ -13,6 +13,10 @@ from src.infra.ai.google_stt_adapter import (
 TRANSCRIPTION_ARTIFACT_SCHEMA_VERSION = 1
 
 
+class InvalidTranscriptionTimestamp(ValueError):
+    code = "INVALID_TRANSCRIPTION_TIMESTAMP"
+
+
 @dataclass(frozen=True, slots=True)
 class TranscriptionArtifact:
     pipeline_run_id: UUID
@@ -33,7 +37,7 @@ class TranscriptionArtifact:
             raise ValueError("stt_model_version must not be empty")
         for timed_text in (*self.segments, *self.words):
             if timed_text.start_ms < 0 or timed_text.end_ms < timed_text.start_ms:
-                raise ValueError("Transcription artifact timestamp is invalid")
+                raise InvalidTranscriptionTimestamp("Transcription artifact timestamp is invalid")
 
     @classmethod
     def from_result(
