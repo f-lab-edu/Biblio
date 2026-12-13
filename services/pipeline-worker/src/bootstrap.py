@@ -280,6 +280,7 @@ async def create_production_bootstrap(settings: Settings) -> None:
         ),
         target_provider=release_context_repo,
         fallback_embedding_model_version=settings.embedding_model_version,
+        max_attempts=settings.stage_max_delivery_attempts,
     )
     normalization_repository = NormalizationRepository(
         session_factory=session_factory,
@@ -436,6 +437,7 @@ async def create_production_bootstrap(settings: Settings) -> None:
     recovery = PipelineRecoveryCoordinator(
         repository=pipeline_work_repo,
         scheduler=scheduler,
+        recover_assembly=assembly_boundary.recover_pending,
         policies=(
             StageRecoveryPolicy(
                 "NORMALIZE_VIDEO",
