@@ -316,43 +316,62 @@ class NormalizationRepository:
         pipeline_run_id: UUID,
         total_part_count: int,
         total_frame_count: int,
+        trace_id: UUID | None = None,
     ) -> bool:
-        async with self._session_factory() as session:
-            async with session.begin():
-                run = await self._lock_active_run(
-                    session,
-                    video_id=video_id,
-                    pipeline_run_id=pipeline_run_id,
-                )
-                if run is None:
-                    return False
-                # db에 저장된 part 개수 확인
-                part_count = await session.scalar(
-                    select(func.count())
-                    .select_from(PipelineAudioPartModel)
-                    .where(
-                        PipelineAudioPartModel.pipeline_run_id == pipeline_run_id
-                    )
-                )
-                if int(part_count or 0) != total_part_count:
-                    raise RuntimeError("Cannot complete normalization with missing parts")
-                frame_count = await session.scalar(
-                    select(func.count())
-                    .select_from(PipelineFrameCandidateModel)
-                    .where(
-                        PipelineFrameCandidateModel.pipeline_run_id
-                        == pipeline_run_id
-                    )
-                )
-                if int(frame_count or 0) != total_frame_count:
-                    raise RuntimeError(
-                        "Cannot complete normalization with missing frame candidates"
-                    )
-                run.total_part_count = total_part_count
-                run.normalization_status = "COMPLETED"
-                run.normalization_completed = True
-                run.normalization_completed_at = func.now()
-                return True
+        async with self._dispatch.begin("NORMALIZE_VIDEO") as transaction:
+            session = transaction.session
+            run = await self._lock_active_run(
+                session,
+                video_id=video_id,
+                pipeline_run_id=pipeline_run_id,
+            )
+            if run is None:
+                return False
+            await self._validate_artifact_counts(
+                session, pipeline_run_id, total_part_count, total_frame_count,
+            )
+            run.total_part_count = total_part_count
+            run.normalization_status = "COMPLETED"
+            run.normalization_completed = True
+            run.normalization_completed_at = func.now()
+            await session.flush()
+            await self._scheduler.dispatch_in_transaction(
+                transaction,
+                "NORMALIZE_VIDEO",
+                self._normalization_capacity,
+                trace_id=trace_id or uuid4(),
+            )
+        return True
+
+    @staticmethod
+    async def _validate_artifact_counts(
+        session: AsyncSession,
+        pipeline_run_id: UUID,
+        total_part_count: int,
+        total_frame_count: int,
+    ) -> None:
+        # db에 저장된 part 개수 확인
+        part_count = await session.scalar(
+            select(func.count())
+            .select_from(PipelineAudioPartModel)
+            .where(
+                PipelineAudioPartModel.pipeline_run_id == pipeline_run_id
+            )
+        )
+        if int(part_count or 0) != total_part_count:
+            raise RuntimeError("Cannot complete normalization with missing parts")
+        frame_count = await session.scalar(
+            select(func.count())
+            .select_from(PipelineFrameCandidateModel)
+            .where(
+                PipelineFrameCandidateModel.pipeline_run_id
+                == pipeline_run_id
+            )
+        )
+        if int(frame_count or 0) != total_frame_count:
+            raise RuntimeError(
+                "Cannot complete normalization with missing frame candidates"
+            )
 
     # 결과를 저장하기 직전에 영상과 run을 다시 확인
     @staticmethod

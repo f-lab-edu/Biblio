@@ -266,3 +266,37 @@ async def test_frame_candidate_rejects_changed_index_identity(session_factory) -
             timestamp_ms=45_000,
             frame_gcs_path="artifacts/video/run/frame-candidates/frame-00000-v2.jpg",
         )
+
+
+@pytest.mark.asyncio
+async def test_normalization_and_next_dispatch_rollback_together(session_factory):
+    video_id, run_id = await _seed_running_normalization(session_factory)
+    _, next_id = await _seed_running_normalization(session_factory)
+    async with session_factory.begin() as session:
+        following = await session.get(PipelineRunModel, next_id)
+        following.normalization_status = "READY"
+    publisher = _RecordingPublisher()
+    repository = _repository(session_factory, publisher)
+    trace_id = uuid4()
+    await repository.complete_part_and_dispatch(
+        video_id=video_id, pipeline_run_id=run_id, part=_part(),
+        stt_model_version="chirp_3", trace_id=trace_id,
+    )
+    params = dict(
+        video_id=video_id, pipeline_run_id=run_id,
+        total_part_count=1, total_frame_count=0, trace_id=trace_id,
+    )
+    publisher.fail = True
+    with pytest.raises(RuntimeError, match="pgmq send failed"):
+        await repository.complete_normalization(**params)
+    async with session_factory() as session:
+        run = await session.get(PipelineRunModel, run_id)
+        following = await session.get(PipelineRunModel, next_id)
+        assert run.normalization_status == "RUNNING"
+        assert following.normalization_status == "READY"
+    publisher.fail = False
+    assert await repository.complete_normalization(**params)
+    queue, payload = publisher.messages[-1]
+    assert queue == "NORMALIZE_VIDEO"
+    assert payload["pipeline_run_id"] == str(next_id)
+    assert payload["trace_id"] == str(trace_id)

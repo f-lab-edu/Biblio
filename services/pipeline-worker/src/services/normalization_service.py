@@ -146,6 +146,7 @@ class NormalizationResultRepository(Protocol):
         pipeline_run_id: UUID,
         total_part_count: int,
         total_frame_count: int,
+        trace_id: UUID,
     ) -> bool: ...
 
 
@@ -360,6 +361,7 @@ class NormalizationService:
                 pipeline_run_id=message.pipeline_run_id,
                 total_part_count=len(parts),
                 total_frame_count=len(frames),
+                trace_id=message.trace_id,
             )
             if not completed:
                 await self._discard_if_inactive(message, uploaded_paths)
