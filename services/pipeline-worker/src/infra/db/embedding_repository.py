@@ -15,9 +15,12 @@ from src.infra.db.models import (
     VideoModel,
 )
 from src.infra.db.pipeline_dispatch_unit_of_work import (
-    SqlAlchemyPipelineDispatchTransaction,
+    SqlAlchemyPipelineDispatchUnitOfWork,
     TransactionBoundPublisher,
+    acquire_stage_lock,
+    lock_batch_videos,
 )
+from src.infra.db.pipeline_work_repository import PipelineWorkRepository
 from src.schemas.messages import EmbedBatchMessage
 from src.services.embedding_service import (
     EmbeddingBatchInput,
@@ -46,10 +49,11 @@ class SqlAlchemyEmbeddingRepository:
         embedding_batch_size: int = 16,
     ) -> None:
         self._session_factory = session_factory
-        self._publisher = publisher
+        self._dispatch = SqlAlchemyPipelineDispatchUnitOfWork(
+            session_factory, publisher, embedding_batch_size=embedding_batch_size,
+        )
         self._scheduler = scheduler
         self._embedding_capacity = embedding_capacity
-        self._embedding_batch_size = embedding_batch_size
 
     async def load_input(
         self,
@@ -59,7 +63,8 @@ class SqlAlchemyEmbeddingRepository:
     ) -> EmbeddingBatchInput | None:
         async with self._session_factory() as session:
             async with session.begin():
-                await self._lock_batch_videos(session, message.batch_id)
+                await acquire_stage_lock(session, "EMBED_BATCH")
+                await lock_batch_videos(session, message.batch_id)
                 batch = await session.get(
                     PipelineEmbeddingBatchModel,
                     message.batch_id,
@@ -88,40 +93,36 @@ class SqlAlchemyEmbeddingRepository:
         input_record: EmbeddingBatchInput,
         vectors: list[list[float]],
     ) -> EmbeddingCommitDecision:
-        transaction: SqlAlchemyPipelineDispatchTransaction | None = None
-        async with self._session_factory() as session:
-            async with session.begin():
-                await self._lock_videos(session, input_record)
-                batch = await session.get(
-                    PipelineEmbeddingBatchModel,
-                    message.batch_id,
-                    with_for_update=True,
-                )
-                if not self._batch_matches(message, message_id, batch):
-                    return EmbeddingCommitDecision(False, "stale_batch", 0, 0, ())
-                assert batch is not None
-                stored_count, touched_runs = await self._store_batch_results(
-                    session,
-                    message,
-                    input_record,
-                    vectors,
-                )
-                await self._finish_batch(session, batch, stored_count=stored_count)
-                completed_videos = await self._mark_completed_videos(
-                    session,
-                    touched_runs,
-                )
+        async with self._dispatch.begin("EMBED_BATCH") as transaction:
+            session = transaction.session
+            await self._lock_videos(session, input_record)
+            batch = await session.get(
+                PipelineEmbeddingBatchModel,
+                message.batch_id,
+                with_for_update=True,
+            )
+            if not self._batch_matches(message, message_id, batch):
+                return EmbeddingCommitDecision(False, "stale_batch", 0, 0, ())
+            assert batch is not None
+            stored_count, touched_runs = await self._store_batch_results(
+                session,
+                message,
+                input_record,
+                vectors,
+            )
+            await self._finish_batch(session, batch, stored_count=stored_count)
+            completed_videos = await self._mark_completed_videos(
+                session,
+                touched_runs,
+            )
 
-                await session.flush()
-                transaction = self._new_transaction(session)
-                await self._scheduler.dispatch_in_transaction(
-                    transaction,
-                    "EMBED_BATCH",
-                    self._embedding_capacity,
-                    trace_id=message.trace_id,
-                )
-        if transaction is not None:
-            transaction.emit_committed_events()
+            await session.flush()
+            await self._scheduler.dispatch_in_transaction(
+                transaction,
+                "EMBED_BATCH",
+                self._embedding_capacity,
+                trace_id=message.trace_id,
+            )
         discarded_count = len(input_record.chunks) - stored_count
         return EmbeddingCommitDecision(
             True,
@@ -138,39 +139,35 @@ class SqlAlchemyEmbeddingRepository:
         message_id: int,
         failure_code: str,
     ) -> bool:
-        transaction: SqlAlchemyPipelineDispatchTransaction | None = None
-        async with self._session_factory() as session:
-            async with session.begin():
-                await self._lock_batch_videos(session, message.batch_id)
-                batch = await session.get(
-                    PipelineEmbeddingBatchModel,
-                    message.batch_id,
-                    with_for_update=True,
-                )
-                if not self._batch_matches(message, message_id, batch):
-                    return False
-                assert batch is not None
-                failed_at = await session.scalar(select(func.now()))
-                batch.status = "FAILED"
-                batch.failure_code = failure_code
-                batch.failed_at = failed_at
-                await self._mark_batch_work_failed(
-                    session,
-                    message,
-                    batch,
-                    failure_code=failure_code,
-                    failed_at=failed_at,
-                )
-                await session.flush()
-                transaction = self._new_transaction(session)
-                await self._scheduler.dispatch_in_transaction(
-                    transaction,
-                    "EMBED_BATCH",
-                    self._embedding_capacity,
-                    trace_id=message.trace_id,
-                )
-        if transaction is not None:
-            transaction.emit_committed_events()
+        async with self._dispatch.begin("ENRICH_CHUNK", "EMBED_BATCH") as transaction:
+            session = transaction.session
+            await lock_batch_videos(session, message.batch_id)
+            batch = await session.get(
+                PipelineEmbeddingBatchModel,
+                message.batch_id,
+                with_for_update=True,
+            )
+            if not self._batch_matches(message, message_id, batch):
+                return False
+            assert batch is not None
+            failed_at = await session.scalar(select(func.now()))
+            batch.status = "FAILED"
+            batch.failure_code = failure_code
+            batch.failed_at = failed_at
+            await self._mark_batch_work_failed(
+                session,
+                message,
+                batch,
+                failure_code=failure_code,
+                failed_at=failed_at,
+            )
+            await session.flush()
+            await self._scheduler.dispatch_in_transaction(
+                transaction,
+                "EMBED_BATCH",
+                self._embedding_capacity,
+                trace_id=message.trace_id,
+            )
         return True
 
     async def _store_batch_results(
@@ -250,6 +247,7 @@ class SqlAlchemyEmbeddingRepository:
         failure_code: str,
         failed_at: datetime,
     ) -> None:
+        failed_runs: dict[UUID, _ChunkState] = {}
         for chunk_work_id in self._chunk_work_ids(batch):
             state = await self._load_chunk_state(session, chunk_work_id, lock=True)
             if state is None or state.work.embedding_status != "RUNNING":
@@ -259,13 +257,12 @@ class SqlAlchemyEmbeddingRepository:
             state.work.embedding_failed_at = failed_at
             if state.video.status == "DELETING" or not state.run.is_active:
                 continue
-            state.run.status = "FAILED"
-            state.run.is_active = False
-            state.run.failure_code = failure_code
-            state.video.status = "FAILED"
-            state.video.failed_stage = "EMBED_BATCH"
-            state.video.failure_code = failure_code
-            state.video.failure_trace_id = message.trace_id
+            failed_runs[state.run.id] = state
+        for state in failed_runs.values():
+            await PipelineWorkRepository.fail_run(
+                session, state.video, state.run,
+                stage="EMBED_BATCH", failure_code=failure_code, trace_id=message.trace_id,
+            )
 
     async def _load_executable_chunks(
         self,
@@ -506,23 +503,6 @@ class SqlAlchemyEmbeddingRepository:
         )
 
     @staticmethod
-    async def _lock_batch_videos(
-        session: AsyncSession,
-        batch_id: UUID,
-    ) -> None:
-        await session.execute(
-            select(VideoModel.id)
-            .join(PipelineRunModel, PipelineRunModel.video_id == VideoModel.id)
-            .join(
-                PipelineChunkWorkModel,
-                PipelineChunkWorkModel.pipeline_run_id == PipelineRunModel.id,
-            )
-            .where(PipelineChunkWorkModel.embedding_batch_id == batch_id)
-            .order_by(VideoModel.id)
-            .with_for_update()
-        )
-
-    @staticmethod
     async def _lock_videos(
         session: AsyncSession,
         input_record: EmbeddingBatchInput,
@@ -539,13 +519,3 @@ class SqlAlchemyEmbeddingRepository:
     @staticmethod
     def _chunk_work_ids(batch: PipelineEmbeddingBatchModel) -> list[UUID]:
         return [UUID(value) for value in batch.chunk_work_ids]
-
-    def _new_transaction(
-        self,
-        session: AsyncSession,
-    ) -> SqlAlchemyPipelineDispatchTransaction:
-        return SqlAlchemyPipelineDispatchTransaction(
-            session=session,
-            publisher=self._publisher,
-            embedding_batch_size=self._embedding_batch_size,
-        )

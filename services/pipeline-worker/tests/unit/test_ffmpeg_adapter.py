@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.infra.ai.retry_policy import is_retryable, stage_failure_code
 from src.infra.media.ffmpeg_client import FFmpegClient
 
 
@@ -147,6 +148,31 @@ def test_media_failure_does_not_expose_signed_url() -> None:
         adapter.probe_duration_ms(signed_url)
 
     assert str(error.value) == "media command failed"
+    assert signed_url not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("stderr", "retryable", "code"),
+    [
+        ("Output file does not contain any stream", False, "MISSING_AUDIO_STREAM"),
+        ("Connection reset by peer", True, "RuntimeError"),
+    ],
+)
+def test_audio_extraction_distinguishes_missing_stream_from_transport_error(
+    stderr, retryable, code,
+) -> None:
+    signed_url = "https://storage.test/video.mp4?secret=token"
+
+    def failing_runner(command, **options):
+        assert options.get("capture_output")
+        raise subprocess.CalledProcessError(1, command, stderr=f"{signed_url} {stderr}")
+
+    with pytest.raises(RuntimeError) as error:
+        FFmpegClient(runner=failing_runner).extract_audio_part(
+            signed_url, "part.flac", start_ms=0, end_ms=200,
+        )
+    assert is_retryable(error.value) is retryable
+    assert stage_failure_code(error.value) == code
     assert signed_url not in str(error.value)
 
 

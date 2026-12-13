@@ -37,6 +37,15 @@ class PGMQBrokerClient(BrokerClient):
             read_ct=int(row["read_ct"]),
         )
 
+    async def retry(self, queue_name: str, message: BrokerMessage, delay_sec: int) -> None:
+        async with self._pool.acquire() as connection:
+            await connection.execute(
+                "SELECT pgmq.set_vt($1, $2::bigint, $3::integer)",
+                queue_name,
+                int(message.receipt_handle),
+                delay_sec,
+            )
+
     async def ack(self, queue_name: str, receipt_handle: str) -> None:
         async with self._pool.acquire() as connection:
             await connection.execute("SELECT pgmq.archive($1, $2::bigint)", queue_name, int(receipt_handle))

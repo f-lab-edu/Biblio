@@ -198,7 +198,7 @@ class EmbeddingClient:
                 message="Embedding endpoint timed out",
                 trace_id=trace_id,
                 provider="embedding-endpoint",
-                retryable=False,
+                retryable=True,
                 attempt_count=context.attempt,
             ) from exc
         except ExternalAIAdapterError as exc:

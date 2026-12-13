@@ -12,12 +12,17 @@ from src.infra.db.models import (
     PipelineRunModel,
     VideoModel,
 )
+from src.infra.db.pipeline_dispatch_unit_of_work import acquire_stage_lock
 from src.infra.db.pipeline_work_records import (
     PipelineRunRecord,
     RunStatus,
     WorkStatus,
     WorkTimestamps,
 )
+
+
+_PENDING = ("READY", "DISPATCHED")
+_UNFINISHED = (*_PENDING, "RUNNING")
 
 
 class PipelineVideoNotFoundError(LookupError):
@@ -144,7 +149,8 @@ class PipelineWorkRepository:
         normalized_video_id = self._normalize_uuid(video_id)
         async with self._session_factory() as session:
             run_ids = select(PipelineRunModel.id).where(
-                PipelineRunModel.video_id == normalized_video_id
+                PipelineRunModel.video_id == normalized_video_id,
+                PipelineRunModel.status != "FAILED",
             )
             counts = (
                 await self._count_running_normalization(session, normalized_video_id),
@@ -207,6 +213,32 @@ class PipelineWorkRepository:
                         updated_at=func.now(),
                     )
                 )
+
+    @classmethod
+    async def fail_run(
+        cls,
+        session: AsyncSession,
+        video: VideoModel,
+        run: PipelineRunModel,
+        *,
+        stage: str,
+        failure_code: str,
+        trace_id: UUID,
+    ) -> None:
+        run.status = "FAILED"
+        run.is_active = False
+        run.failure_code = failure_code
+        if run.normalization_status in _UNFINISHED:
+            run.normalization_status = "CANCELLED"
+            run.normalization_cancelled_at = func.now()
+        video.status = "FAILED"
+        video.failed_stage = stage
+        video.failure_code = failure_code
+        video.failure_trace_id = trace_id
+        video.processing_claimed_at = None
+        await session.flush()
+        await cls._cancel_pending_audio_parts(session, [run.id], statuses=_UNFINISHED)
+        await cls._cancel_pending_chunk_work(session, [run.id], statuses=_UNFINISHED)
 
     async def recover_stale_dispatched_work(
         self,
@@ -310,6 +342,7 @@ class PipelineWorkRepository:
         session: AsyncSession,
         cutoff: datetime,
     ) -> int:
+        await acquire_stage_lock(session, "EMBED_BATCH")
         batch_ids = select(PipelineEmbeddingBatchModel.batch_id).where(
             PipelineEmbeddingBatchModel.status == "DISPATCHED",
             PipelineEmbeddingBatchModel.dispatched_at <= cutoff,
@@ -349,6 +382,7 @@ class PipelineWorkRepository:
             .select_from(PipelineRunModel)
             .where(
                 PipelineRunModel.video_id == video_id,
+                PipelineRunModel.status != "FAILED",
                 PipelineRunModel.normalization_status == "RUNNING",
             )
         )
@@ -408,7 +442,7 @@ class PipelineWorkRepository:
             update(PipelineRunModel)
             .where(
                 PipelineRunModel.video_id == video_id,
-                PipelineRunModel.normalization_status.in_(("READY", "DISPATCHED")),
+                PipelineRunModel.normalization_status.in_(_PENDING),
             )
             .values(
                 normalization_status="CANCELLED",
@@ -422,12 +456,14 @@ class PipelineWorkRepository:
     async def _cancel_pending_audio_parts(
         session: AsyncSession,
         run_ids,
+        *,
+        statuses: tuple[str, ...] = _PENDING,
     ) -> int:
         result = await session.execute(
             update(PipelineAudioPartModel)
             .where(
                 PipelineAudioPartModel.pipeline_run_id.in_(run_ids),
-                PipelineAudioPartModel.status.in_(("READY", "DISPATCHED")),
+                PipelineAudioPartModel.status.in_(statuses),
             )
             .values(
                 status="CANCELLED",
@@ -441,12 +477,19 @@ class PipelineWorkRepository:
     async def _cancel_pending_chunk_work(
         session: AsyncSession,
         run_ids,
+        *,
+        statuses: tuple[str, ...] = _PENDING,
     ) -> int:
+        enrichment_statuses = statuses
+        embedding_statuses = statuses
+        if "RUNNING" in statuses:
+            enrichment_statuses += ("WAITING_FRAME",)
+            embedding_statuses += ("WAITING_ENRICHMENT",)
         enrichment_result = await session.execute(
             update(PipelineChunkWorkModel)
             .where(
                 PipelineChunkWorkModel.pipeline_run_id.in_(run_ids),
-                PipelineChunkWorkModel.enrichment_status.in_(("READY", "DISPATCHED")),
+                PipelineChunkWorkModel.enrichment_status.in_(enrichment_statuses),
             )
             .values(
                 enrichment_status="CANCELLED",
@@ -458,7 +501,7 @@ class PipelineWorkRepository:
             update(PipelineChunkWorkModel)
             .where(
                 PipelineChunkWorkModel.pipeline_run_id.in_(run_ids),
-                PipelineChunkWorkModel.embedding_status.in_(("READY", "DISPATCHED")),
+                PipelineChunkWorkModel.embedding_status.in_(embedding_statuses),
             )
             .values(
                 embedding_status="CANCELLED",

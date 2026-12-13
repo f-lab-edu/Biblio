@@ -6,6 +6,7 @@ from typing import Any, Callable
 from google.api_core.exceptions import PreconditionFailed
 
 from src.infra.storage.client import MediaInput, StorageClient
+from src.services.pipeline_errors import InvalidStageInput
 
 GCS_BATCH_DELETE_SIZE = 100
 
@@ -28,11 +29,11 @@ class GCSStorageClient(StorageClient):
         blob.reload()
         generation = str(blob.generation or "")
         if not generation:
-            raise RuntimeError("GCS source object has no generation")
+            raise InvalidStageInput("GCS source object has no generation")
         if expected_generation is not None and generation != expected_generation:
-            raise RuntimeError("Normalization source generation changed during retry")
+            raise InvalidStageInput("Normalization source generation changed during retry")
         if getattr(blob, "content_encoding", None) not in {None, "", "identity"}:
-            raise RuntimeError("GCS source object must not use content encoding")
+            raise InvalidStageInput("GCS source object must not use content encoding")
         signing_kwargs = self._resolve_signing_kwargs(blob)
         url = blob.generate_signed_url(
             version="v4",

@@ -57,7 +57,7 @@ class RecordingFFmpegRunner:
     ) -> object:
         del check, timeout, text
         self.commands.append(command)
-        if capture_output:
+        if capture_output and "-show_entries" in command:
             return SimpleNamespace(stdout=f"{self.duration_sec}\n")
         Path(command[-1]).write_bytes(b"generated-artifact")
         return SimpleNamespace()

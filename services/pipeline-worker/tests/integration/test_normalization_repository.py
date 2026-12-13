@@ -13,6 +13,7 @@ from src.infra.db.normalization_repository import NormalizationRepository
 from src.infra.db.pipeline_dispatch_unit_of_work import (
     SqlAlchemyPipelineDispatchUnitOfWork,
 )
+from src.schemas.messages import NormalizeVideoMessage
 from src.services.normalization_service import NormalizationPart
 from src.services.pipeline_work_scheduler import PipelineWorkScheduler
 
@@ -77,6 +78,39 @@ def _part() -> NormalizationPart:
         end_ms=60_000,
         storage_path="artifacts/video/run/audio-parts/part-000.flac",
     )
+
+
+@pytest.mark.asyncio
+async def test_normalization_failure_checks_receipt_and_dispatches_next_video(session_factory):
+    video_id, run_id = await _seed_running_normalization(session_factory)
+    _, next_run_id = await _seed_running_normalization(session_factory)
+    async with session_factory.begin() as session:
+        run = await session.get(PipelineRunModel, run_id)
+        run.normalization_message_id = 42
+        next_run = await session.get(PipelineRunModel, next_run_id)
+        next_run.normalization_status = "READY"
+    publisher = _RecordingPublisher()
+    repository = _repository(session_factory, publisher)
+    message = NormalizeVideoMessage(
+        message_type="NORMALIZE_VIDEO",
+        video_id=video_id,
+        pipeline_run_id=run_id,
+        trace_id=uuid4(),
+        pipeline_version="pipeline-v1",
+        payload_version="v1",
+        attempt=1,
+        issued_at=datetime.now(UTC),
+    )
+    assert not await repository.fail(message, message_id=41, failure_code="STALE")
+    assert await repository.fail(message, message_id=42, failure_code="TIMEOUT")
+    assert len(publisher.messages) == 1
+    assert publisher.messages[0][1]["pipeline_run_id"] == str(next_run_id)
+    async with session_factory() as session:
+        run = await session.get(PipelineRunModel, run_id)
+        video = await session.get(VideoModel, video_id)
+        assert run.normalization_status == run.status == video.status == "FAILED"
+        assert video.failure_code == "TIMEOUT"
+        assert video.failure_trace_id == message.trace_id
 
 
 @pytest.mark.asyncio
