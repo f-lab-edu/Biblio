@@ -14,6 +14,7 @@ from src.infra.db.models import (
     PipelineRunModel,
     VideoModel,
 )
+from src.infra.db.pipeline_dispatch_unit_of_work import acquire_stage_lock
 from src.schemas.messages import (
     EmbedBatchMessage,
     EnrichChunkMessage,
@@ -177,6 +178,7 @@ class SqlAlchemyStageMessageClaimer:
         message: EmbedBatchMessage,
         message_id: int,
     ) -> StageMessageDecision:
+        await acquire_stage_lock(session, "EMBED_BATCH")
         video_rows = (
             await session.execute(
                 select(VideoModel.id, VideoModel.status)

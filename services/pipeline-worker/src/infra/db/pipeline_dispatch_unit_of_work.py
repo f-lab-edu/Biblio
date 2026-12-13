@@ -27,7 +27,6 @@ from src.schemas.messages import (
 from src.services.pipeline_work_scheduler import (
     DispatchCandidate,
     DispatchableStage,
-    PipelineDispatchTransaction,
     ReadyEmbeddingBatchCandidate,
     ReadyWorkCandidate,
     _select_fair_candidates,
@@ -37,6 +36,38 @@ from src.telemetry.pipeline_events import (
     emit_pipeline_work_event,
     work_log_context_from_message,
 )
+
+
+async def acquire_stage_lock(session: AsyncSession, stage: DispatchableStage) -> None:
+    # 같은 stage의 배정기 여러 개가 capacity를 동시에 계산하지 못하게 한다.
+    # transaction이 끝나면 PostgreSQL이 advisory lock을 자동으로 해제한다.
+    dialect_name = session.get_bind().dialect.name
+    if dialect_name == "sqlite":
+        return
+    if dialect_name != "postgresql":
+        raise RuntimeError(f"Unsupported database for advisory lock: {dialect_name}")
+
+    await session.execute(
+        text(
+            "SELECT pg_advisory_xact_lock("
+            "hashtext('pipeline_dispatch'), hashtext(:stage))"
+        ),
+        {"stage": stage},
+    )
+
+
+async def lock_batch_videos(session: AsyncSession, batch_id: UUID) -> None:
+    await session.execute(
+        select(VideoModel.id)
+        .join(PipelineRunModel, PipelineRunModel.video_id == VideoModel.id)
+        .join(
+            PipelineChunkWorkModel,
+            PipelineChunkWorkModel.pipeline_run_id == PipelineRunModel.id,
+        )
+        .where(PipelineChunkWorkModel.embedding_batch_id == batch_id)
+        .order_by(VideoModel.id)
+        .with_for_update(of=VideoModel)
+    )
 
 
 class TransactionBoundPublisher(Protocol):
@@ -63,9 +94,10 @@ class SqlAlchemyPipelineDispatchUnitOfWork:
         self._embedding_batch_size = embedding_batch_size
 
     @asynccontextmanager
-    async def begin(self) -> AsyncIterator[PipelineDispatchTransaction]:
+    async def begin(
+        self, *stages: DispatchableStage,
+    ) -> AsyncIterator["SqlAlchemyPipelineDispatchTransaction"]:
         # 이 블록 안에서 예외가 나면 PGMQ 메시지와 DB 상태 변경이 함께 rollback된다.
-        transaction: SqlAlchemyPipelineDispatchTransaction | None = None
         async with self._session_factory() as session:
             async with session.begin():
                 transaction = SqlAlchemyPipelineDispatchTransaction(
@@ -73,9 +105,11 @@ class SqlAlchemyPipelineDispatchUnitOfWork:
                     publisher=self._publisher,
                     embedding_batch_size=self._embedding_batch_size,
                 )
+                # 여러 단계를 배정할 때도 행 잠금보다 먼저 같은 순서로 잠근다.
+                for stage in sorted(set(stages)):
+                    await transaction.acquire_stage_lock(stage)
                 yield transaction
-        if transaction is not None:
-            transaction.emit_committed_events()
+        transaction.emit_committed_events()
 
 
 class SqlAlchemyPipelineDispatchTransaction:
@@ -89,6 +123,7 @@ class SqlAlchemyPipelineDispatchTransaction:
         embedding_batch_size: int = 16,
     ) -> None:
         self._session = session
+        self._locked_stages: set[DispatchableStage] = set()
         self._publisher = publisher
         self._embedding_batch_size = embedding_batch_size
         self._pending_events: list[
@@ -105,35 +140,31 @@ class SqlAlchemyPipelineDispatchTransaction:
             )
         self._pending_events.clear()
 
-    async def acquire_stage_lock(self, stage: DispatchableStage) -> None:
-        # 같은 stage의 배정기 여러 개가 capacity를 동시에 계산하지 못하게 한다.
-        # transaction이 끝나면 PostgreSQL이 advisory lock을 자동으로 해제한다.
-        dialect_name = self._session.get_bind().dialect.name
-        if dialect_name == "sqlite":
-            return
-        if dialect_name != "postgresql":
-            raise RuntimeError(f"Unsupported database for advisory lock: {dialect_name}")
+    @property
+    def session(self) -> AsyncSession:
+        return self._session
 
-        await self._session.execute(
-            text(
-                "SELECT pg_advisory_xact_lock("
-                "hashtext('pipeline_dispatch'), hashtext(:stage))"
-            ),
-            {"stage": stage},
-        )
+    async def acquire_stage_lock(self, stage: DispatchableStage) -> None:
+        if stage not in self._locked_stages:
+            await acquire_stage_lock(self._session, stage)
+            self._locked_stages.add(stage)
 
     async def count_in_flight(self, stage: DispatchableStage) -> int:
-        # Queue에 발행됐거나 이미 실행 중인 작업은 모두 capacity를 사용한다.
+        # 활성 실행에서 Queue에 발행됐거나 실행 중인 작업과 진행 중인 배치가 capacity를 사용한다.
+        active_runs = select(PipelineRunModel.id).where(PipelineRunModel.is_active.is_(True))
         if stage == "NORMALIZE_VIDEO":
             statement = select(func.count()).select_from(PipelineRunModel).where(
+                PipelineRunModel.is_active.is_(True),
                 PipelineRunModel.normalization_status.in_(("DISPATCHED", "RUNNING"))
             )
         elif stage == "TRANSCRIBE_PART":
             statement = select(func.count()).select_from(PipelineAudioPartModel).where(
+                PipelineAudioPartModel.pipeline_run_id.in_(active_runs),
                 PipelineAudioPartModel.status.in_(("DISPATCHED", "RUNNING"))
             )
         elif stage == "ENRICH_CHUNK":
             statement = select(func.count()).select_from(PipelineChunkWorkModel).where(
+                PipelineChunkWorkModel.pipeline_run_id.in_(active_runs),
                 PipelineChunkWorkModel.enrichment_status.in_(
                     ("DISPATCHED", "RUNNING")
                 )
@@ -341,6 +372,7 @@ class SqlAlchemyPipelineDispatchTransaction:
                 PipelineRunModel.video_id,
                 PipelineChunkWorkModel.chunk_index,
             )
+            .with_for_update(of=VideoModel, skip_locked=True)
         )
 
     @staticmethod
@@ -515,6 +547,8 @@ class SqlAlchemyPipelineDispatchTransaction:
         )
         if batch is None or batch.status != "READY":
             return False
+        # 이미 구성된 배치도 영상, 실행, 청크 순서로 잠근다.
+        await lock_batch_videos(self._session, batch.batch_id)
         if not await self._embedding_batch_is_dispatchable(batch):
             return False
 
@@ -586,7 +620,7 @@ class SqlAlchemyPipelineDispatchTransaction:
         video_status = await self._session.scalar(
             select(VideoModel.status)
             .where(VideoModel.id == candidate.video_id)
-            .with_for_update()
+            .with_for_update(skip_locked=True)
         )
         if video_status is None or video_status == "DELETING":
             return None
@@ -615,10 +649,10 @@ class SqlAlchemyPipelineDispatchTransaction:
                 PipelineChunkWorkModel.embedding_model_version,
                 PipelineChunkWorkModel.index_name,
             )
-            .select_from(PipelineChunkWorkModel)
+            .select_from(PipelineRunModel)
             .join(
-                PipelineRunModel,
-                PipelineRunModel.id == PipelineChunkWorkModel.pipeline_run_id,
+                PipelineChunkWorkModel,
+                PipelineChunkWorkModel.pipeline_run_id == PipelineRunModel.id,
             )
             .join(VideoModel, VideoModel.id == PipelineRunModel.video_id)
             .where(PipelineChunkWorkModel.embedding_batch_id == batch.batch_id)
@@ -659,7 +693,11 @@ class SqlAlchemyPipelineDispatchTransaction:
         batch.chunk_work_ids = [
             str(work_id) for work_id in ordered_ids if work_id in valid_work_ids
         ]
-        return bool(batch.chunk_work_ids)
+        if not batch.chunk_work_ids:
+            batch.status = "CANCELLED"
+            batch.cancelled_at = func.now()
+            return False
+        return True
 
     async def _publish(
         self,

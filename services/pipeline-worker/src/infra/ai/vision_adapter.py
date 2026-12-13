@@ -4,6 +4,7 @@ from typing import Protocol
 
 from loguru import logger
 
+from src.infra.ai.retry_policy import delivery_delay_seconds, is_retryable
 
 @dataclass(slots=True)
 class VisionResult:
@@ -65,8 +66,9 @@ async def extract_with_fallback(
     last_error: Exception | None = None
     for attempt in range(max_retries + 1):
         try:
-            visual_caption, ocr_text, scene_tags = await asyncio.gather(
-                adapter.extract_caption(keyframe_path, trace_id=trace_id),
+            # Gemini는 첫 요청에 세 필드를 모두 받는다. 실패 시 같은 요청을 병렬로 반복하지 않는다.
+            visual_caption = await adapter.extract_caption(keyframe_path, trace_id=trace_id)
+            ocr_text, scene_tags = await asyncio.gather(
                 adapter.extract_ocr(keyframe_path, trace_id=trace_id),
                 adapter.extract_scene_tags(keyframe_path, trace_id=trace_id),
             )
@@ -82,11 +84,11 @@ async def extract_with_fallback(
                 attempt + 1,
                 max_retries + 1,
             )
-            if attempt >= max_retries:
+            if not is_retryable(error) or attempt >= max_retries:
                 if raise_on_exhaustion:
                     raise
                 return VisionResult()
-            await asyncio.sleep(0)
+            await asyncio.sleep(delivery_delay_seconds(attempt + 1))
     if raise_on_exhaustion and last_error is not None:
         raise last_error
     return VisionResult()

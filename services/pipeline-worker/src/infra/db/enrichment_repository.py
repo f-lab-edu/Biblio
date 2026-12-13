@@ -14,8 +14,10 @@ from src.infra.db.models import (
 )
 from src.infra.db.pipeline_dispatch_unit_of_work import (
     SqlAlchemyPipelineDispatchTransaction,
+    SqlAlchemyPipelineDispatchUnitOfWork,
     TransactionBoundPublisher,
 )
+from src.infra.db.pipeline_work_repository import PipelineWorkRepository
 from src.schemas.messages import EnrichChunkMessage
 from src.services.enrichment_service import (
     EnrichmentCommitDecision,
@@ -43,11 +45,12 @@ class SqlAlchemyEnrichmentRepository:
         embedding_batch_size: int = 16,
     ) -> None:
         self._session_factory = session_factory
-        self._publisher = publisher
+        self._dispatch = SqlAlchemyPipelineDispatchUnitOfWork(
+            session_factory, publisher, embedding_batch_size=embedding_batch_size,
+        )
         self._scheduler = scheduler
         self._enrichment_capacity = enrichment_capacity
         self._embedding_capacity = embedding_capacity
-        self._embedding_batch_size = embedding_batch_size
 
     async def load_input(
         self,
@@ -76,40 +79,37 @@ class SqlAlchemyEnrichmentRepository:
         vision_result: VisionResult,
         enriched_text: str,
     ) -> EnrichmentCommitDecision:
-        transactions: list[SqlAlchemyPipelineDispatchTransaction] = []
-        async with self._session_factory() as session:
-            async with session.begin():
-                state = await self._load_state(session, message, lock=True)
-                reason = self._rejection_reason(message, message_id, state)
-                if reason == "already_completed":
-                    return self._completed_decision(message, state)
-                if reason is not None:
-                    self._cancel_if_deleting(reason, state.work)
-                    return EnrichmentCommitDecision(False, reason)
+        async with self._dispatch.begin("ENRICH_CHUNK", "EMBED_BATCH") as transaction:
+            session = transaction.session
+            state = await self._load_state(session, message, lock=True)
+            reason = self._rejection_reason(message, message_id, state)
+            if reason == "already_completed":
+                return self._completed_decision(message, state)
+            if reason is not None:
+                self._cancel_if_deleting(reason, state.work)
+                return EnrichmentCommitDecision(False, reason)
 
-                assert state.work is not None
-                self._persist_result(
-                    session,
-                    message,
-                    work=state.work,
-                    keyframe_ref=keyframe_ref,
-                    vision_result=vision_result,
-                    enriched_text=enriched_text,
-                )
-                completed_at = await session.scalar(select(func.now()))
-                state.work.enrichment_status = "COMPLETED"
-                state.work.enrichment_failure_code = None
-                state.work.enrichment_completed_at = completed_at
-                state.work.embedding_status = "READY"
-                state.work.embedding_failure_code = None
-                state.work.embedding_ready_at = completed_at
-                await session.flush()
-                transactions = await self._dispatch_ready_work(
-                    session,
-                    trace_id=message.trace_id,
-                )
-        for transaction in transactions:
-            transaction.emit_committed_events()
+            assert state.work is not None
+            self._persist_result(
+                session,
+                message,
+                work=state.work,
+                keyframe_ref=keyframe_ref,
+                vision_result=vision_result,
+                enriched_text=enriched_text,
+            )
+            completed_at = await session.scalar(select(func.now()))
+            state.work.enrichment_status = "COMPLETED"
+            state.work.enrichment_failure_code = None
+            state.work.enrichment_completed_at = completed_at
+            state.work.embedding_status = "READY"
+            state.work.embedding_failure_code = None
+            state.work.embedding_ready_at = completed_at
+            await session.flush()
+            await self._dispatch_ready_work(
+                transaction,
+                trace_id=message.trace_id,
+            )
         return EnrichmentCommitDecision(True, "completed")
 
     async def fail(
@@ -119,38 +119,30 @@ class SqlAlchemyEnrichmentRepository:
         message_id: int,
         failure_code: str,
     ) -> bool:
-        transaction: SqlAlchemyPipelineDispatchTransaction | None = None
-        async with self._session_factory() as session:
-            async with session.begin():
-                state = await self._load_state(session, message, lock=True)
-                reason = self._rejection_reason(message, message_id, state)
-                if reason is not None:
-                    self._cancel_if_deleting(reason, state.work)
-                    return False
-                assert state.video is not None
-                assert state.run is not None
-                assert state.work is not None
-                failed_at = await session.scalar(select(func.now()))
-                state.work.enrichment_status = "FAILED"
-                state.work.enrichment_failure_code = failure_code
-                state.work.enrichment_failed_at = failed_at
-                state.run.status = "FAILED"
-                state.run.is_active = False
-                state.run.failure_code = failure_code
-                state.video.status = "FAILED"
-                state.video.failed_stage = "ENRICH_CHUNK"
-                state.video.failure_code = failure_code
-                state.video.failure_trace_id = message.trace_id
-                await session.flush()
-                transaction = self._new_transaction(session)
-                await self._scheduler.dispatch_in_transaction(
-                    transaction,
-                    "ENRICH_CHUNK",
-                    self._enrichment_capacity,
-                    trace_id=message.trace_id,
-                )
-        if transaction is not None:
-            transaction.emit_committed_events()
+        async with self._dispatch.begin("ENRICH_CHUNK", "EMBED_BATCH") as transaction:
+            session = transaction.session
+            state = await self._load_state(session, message, lock=True)
+            reason = self._rejection_reason(message, message_id, state)
+            if reason is not None:
+                self._cancel_if_deleting(reason, state.work)
+                return False
+            assert state.video is not None
+            assert state.run is not None
+            assert state.work is not None
+            failed_at = await session.scalar(select(func.now()))
+            state.work.enrichment_status = "FAILED"
+            state.work.enrichment_failure_code = failure_code
+            state.work.enrichment_failed_at = failed_at
+            await PipelineWorkRepository.fail_run(
+                session, state.video, state.run,
+                stage="ENRICH_CHUNK", failure_code=failure_code, trace_id=message.trace_id,
+            )
+            await self._scheduler.dispatch_in_transaction(
+                transaction,
+                "ENRICH_CHUNK",
+                self._enrichment_capacity,
+                trace_id=message.trace_id,
+            )
         return True
 
     async def _load_state(
@@ -291,31 +283,17 @@ class SqlAlchemyEnrichmentRepository:
 
     async def _dispatch_ready_work(
         self,
-        session: AsyncSession,
+        transaction: SqlAlchemyPipelineDispatchTransaction,
         *,
         trace_id: UUID,
-    ) -> list[SqlAlchemyPipelineDispatchTransaction]:
-        transactions: list[SqlAlchemyPipelineDispatchTransaction] = []
+    ) -> None:
         for stage, capacity in (
             ("ENRICH_CHUNK", self._enrichment_capacity),
             ("EMBED_BATCH", self._embedding_capacity),
         ):
-            transaction = self._new_transaction(session)
             await self._scheduler.dispatch_in_transaction(
                 transaction,
                 stage,
                 capacity,
                 trace_id=trace_id,
             )
-            transactions.append(transaction)
-        return transactions
-
-    def _new_transaction(
-        self,
-        session: AsyncSession,
-    ) -> SqlAlchemyPipelineDispatchTransaction:
-        return SqlAlchemyPipelineDispatchTransaction(
-            session=session,
-            publisher=self._publisher,
-            embedding_batch_size=self._embedding_batch_size,
-        )

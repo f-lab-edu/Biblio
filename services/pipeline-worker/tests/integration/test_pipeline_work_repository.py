@@ -79,6 +79,38 @@ def _make_chunk_work(
     )
 
 
+class TestTerminalFailure:
+    @pytest.mark.asyncio
+    async def test_releases_sibling_work_and_preserves_finished_results(self, session_factory):
+        repository = PipelineWorkRepository(session_factory)
+        video_id = await _create_video(session_factory)
+        run = await repository.create_pipeline_run(video_id, "v1")
+        async with session_factory.begin() as session:
+            model = await session.get(PipelineRunModel, run.id)
+            model.normalization_status = "RUNNING"
+            for i, status in enumerate(("FAILED", "RUNNING", "DISPATCHED", "READY", "COMPLETED")):
+                session.add(_make_audio_part(run.id, part_index=i, status=status))
+            session.add(_make_chunk_work(
+                run.id, chunk_index=0, enrichment_status="RUNNING",
+                embedding_status="WAITING_ENRICHMENT",
+            ))
+            video = await session.get(VideoModel, video_id)
+            await repository.fail_run(
+                session, video, model, stage="TRANSCRIBE_PART",
+                failure_code="INVALID_REQUEST", trace_id=uuid4(),
+            )
+        async with session_factory() as session:
+            model = await session.get(PipelineRunModel, run.id)
+            assert model.normalization_status == "CANCELLED"
+            parts = await session.scalars(
+                select(PipelineAudioPartModel.status).order_by(PipelineAudioPartModel.part_index)
+            )
+            assert list(parts) == ["FAILED", "CANCELLED", "CANCELLED", "CANCELLED", "COMPLETED"]
+            work = await session.scalar(select(PipelineChunkWorkModel))
+            assert work.enrichment_status == work.embedding_status == "CANCELLED"
+        assert not await repository.is_deletion_waiting(video_id)
+
+
 class TestCreatePipelineRun:
     @pytest.mark.asyncio
     async def test_creates_first_active_run(self, session_factory):

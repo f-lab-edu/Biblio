@@ -23,6 +23,10 @@ FailureCode = Literal[
 ]
 
 
+class InvalidStageInput(RuntimeError):
+    retryable = False
+
+
 class AudioPreparationError(Exception):
     """Raised when audio validation, splitting, or upload cannot complete."""
 

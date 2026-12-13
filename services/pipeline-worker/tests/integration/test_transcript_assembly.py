@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -139,6 +140,76 @@ async def _complete_part(
             assert part is not None
             part.status = "COMPLETED"
             part.result_ref = result_ref
+
+
+@pytest.mark.asyncio
+async def test_recovery_assembles_committed_parts_exactly_once(session_factory):
+    storage = InMemoryStorageClient()
+    _, run_id, part_ids, ranges = await _seed_run(session_factory, storage)
+    coordinator = _coordinator(session_factory, storage)
+    assert await coordinator.recover_pending(uuid4()) == 0
+    for index, part_id in enumerate(part_ids):
+        await _complete_part(
+            session_factory, storage, run_id=run_id, part_id=part_id,
+            part_index=index, time_range=ranges[index],
+            word=TranscriptWordDTO(f"{index}.", 4_000, 5_000),
+        )
+    assert await coordinator.recover_pending(uuid4()) == 1
+    assert await coordinator.recover_pending(uuid4()) == 0
+    async with session_factory() as session:
+        run = await session.get(PipelineRunModel, run_id)
+        assert run.assembly_completed and run.next_part_index == 3
+        assert await session.scalar(select(func.count()).select_from(TranscriptSegmentModel)) == 3
+        chunk_count = await session.scalar(select(func.count()).select_from(PipelineChunkWorkModel))
+        assert chunk_count == run.next_chunk_index > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["DELETING", "FAILED"])
+async def test_recovery_skips_deleting_and_inactive_runs(session_factory, status):
+    storage = InMemoryStorageClient()
+    video_id, run_id, part_ids, ranges = await _seed_run(session_factory, storage)
+    await _complete_part(
+        session_factory, storage, run_id=run_id, part_id=part_ids[0],
+        part_index=0, time_range=ranges[0], word=TranscriptWordDTO("0.", 100, 500),
+    )
+    async with session_factory.begin() as session:
+        video = await session.get(VideoModel, video_id)
+        video.status = status
+        if status == "FAILED":
+            run = await session.get(PipelineRunModel, run_id)
+            run.status = status
+            run.is_active = False
+    coordinator = _coordinator(session_factory, storage)
+    coordinator.advance = AsyncMock()
+    assert await coordinator.recover_pending(uuid4()) == 0
+    coordinator.advance.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("error", "attempts"), [(ValueError("bad input"), 1), (TimeoutError(), 3)])
+async def test_assembly_failure_is_bounded_and_records_reason(
+    session_factory, monkeypatch, error, attempts,
+):
+    storage = InMemoryStorageClient()
+    video_id, run_id, part_ids, ranges = await _seed_run(session_factory, storage)
+    await _complete_part(
+        session_factory, storage, run_id=run_id, part_id=part_ids[0],
+        part_index=0, time_range=ranges[0], word=TranscriptWordDTO("0.", 100, 500),
+    )
+    storage.download_object = AsyncMock(side_effect=error)
+    delay = AsyncMock()
+    monkeypatch.setattr("src.infra.db.transcript_assembly.asyncio.sleep", delay)
+    coordinator = _coordinator(session_factory, storage)
+    assert await coordinator.recover_pending(uuid4()) == 0
+    assert await coordinator.recover_pending(uuid4()) == 0
+    assert storage.download_object.await_count == attempts
+    assert [call.args[0] for call in delay.await_args_list] == [1, 2][:attempts - 1]
+    async with session_factory() as session:
+        video = await session.get(VideoModel, video_id)
+        assert video.status == "FAILED"
+        assert video.failed_stage == "ASSEMBLE_CHUNKS"
+        assert video.failure_code == type(error).__name__
 
 
 @pytest.mark.asyncio

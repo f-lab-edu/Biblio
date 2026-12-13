@@ -57,6 +57,7 @@ from src.services.pipeline_recovery import (
     StageRecoveryPolicy,
 )
 from src.services.pipeline_work_scheduler import PipelineWorkScheduler
+from src.services.stage_delivery import execute_stage
 from src.services.transcript_merge_service import TranscriptMergeService
 from src.services.transcript_assembly_service import TranscriptAssemblyService
 from src.services.transcription_service import TranscriptionService
@@ -279,12 +280,14 @@ async def create_production_bootstrap(settings: Settings) -> None:
         ),
         target_provider=release_context_repo,
         fallback_embedding_model_version=settings.embedding_model_version,
+        max_attempts=settings.stage_max_delivery_attempts,
     )
     normalization_repository = NormalizationRepository(
         session_factory=session_factory,
         publisher=transactional_publisher,
         scheduler=scheduler,
         stt_capacity=settings.stt_part_concurrency,
+        normalization_capacity=settings.normalization_concurrency,
     )
     normalization_service = NormalizationService(
         media=ffmpeg_client,
@@ -367,11 +370,16 @@ async def create_production_bootstrap(settings: Settings) -> None:
     )
 
     # --- Consumer ---
-    async def normalize_video(context: StageDispatchContext) -> None:
+    async def normalize_video(context: StageDispatchContext) -> StageHandlerResult:
         message = context.message
         if not isinstance(message, NormalizeVideoMessage):
             raise TypeError("NORMALIZE_VIDEO handler received a different message type")
-        await normalization_service.execute(message)
+        return await execute_stage(
+            context,
+            max_delivery_attempts=settings.stage_max_delivery_attempts,
+            execute=lambda: normalization_service.execute(message),
+            fail=normalization_repository.fail,
+        )
 
     async def transcribe_part(context: StageDispatchContext) -> StageHandlerResult:
         if not isinstance(context.message, TranscribePartMessage):
@@ -429,6 +437,7 @@ async def create_production_bootstrap(settings: Settings) -> None:
     recovery = PipelineRecoveryCoordinator(
         repository=pipeline_work_repo,
         scheduler=scheduler,
+        recover_assembly=assembly_boundary.recover_pending,
         policies=(
             StageRecoveryPolicy(
                 "NORMALIZE_VIDEO",

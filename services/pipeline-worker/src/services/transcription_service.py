@@ -6,7 +6,6 @@ from typing import Any
 from loguru import logger
 
 from src.infra.ai.google_stt_adapter import (
-    ExternalAIAdapterError,
     GoogleSTTAdapter,
     KeptRangeMs,
 )
@@ -23,6 +22,7 @@ from src.services.transcription_artifact import (
 )
 from src.services.normalization_service import planned_neighbor_boundaries_ms
 from src.services.transcript_merge_service import ownership_range_ms
+from src.services.stage_delivery import execute_stage
 from src.telemetry.pipeline_events import work_log_context_from_message
 
 
@@ -48,6 +48,16 @@ class TranscriptionService:
         message = context.message
         if not isinstance(message, TranscribePartMessage):
             raise TypeError("TRANSCRIBE_PART handler received a different message type")
+        return await execute_stage(
+            context,
+            max_delivery_attempts=self._max_delivery_attempts,
+            execute=lambda: self._execute(context, message),
+            fail=self._repository.fail,
+        )
+
+    async def _execute(
+        self, context: StageDispatchContext, message: TranscribePartMessage,
+    ) -> StageHandlerResult:
         log = logger.bind(
             log_schema_version=2,
             **work_log_context_from_message(
@@ -71,20 +81,13 @@ class TranscriptionService:
         )
         with TemporaryDirectory(prefix="biblio-transcription-") as directory:
             artifact_path = Path(directory) / "result.json"
-            try:
-                artifact, reused = await self._load_or_transcribe(
-                    message,
-                    input_record=input_record,
-                    result_ref=result_ref,
-                    artifact_path=artifact_path,
-                    log=log,
-                )
-            except Exception as error:
-                return await self._handle_failure(
-                    context,
-                    error=error,
-                    log=log,
-                )
+            artifact, reused = await self._load_or_transcribe(
+                message,
+                input_record=input_record,
+                result_ref=result_ref,
+                artifact_path=artifact_path,
+                log=log,
+            )
             decision = await self._repository.complete(
                 message,
                 message_id=context.message_id,
@@ -218,33 +221,3 @@ class TranscriptionService:
             result_json_bytes=artifact_path.stat().st_size,
         ).info("transcription.result.reused")
         return artifact, True
-
-    async def _handle_failure(
-        self,
-        context: StageDispatchContext,
-        *,
-        error: Exception,
-        log: Any,
-    ) -> StageHandlerResult:
-        message = context.message
-        assert isinstance(message, TranscribePartMessage)
-        retryable = not isinstance(error, ExternalAIAdapterError) or error.retryable
-        if retryable and context.read_count < self._max_delivery_attempts:
-            raise error
-        failure_code = (
-            error.code
-            if isinstance(error, ExternalAIAdapterError)
-            else type(error).__name__
-        )
-        failed = await self._repository.fail(
-            message,
-            message_id=context.message_id,
-            failure_code=failure_code,
-        )
-        if not failed:
-            log.bind(
-                event_name="transcription.discarded",
-                discard_reason="stale_during_failure",
-            ).info("transcription.discarded")
-            return StageHandlerResult("SKIPPED", reason="stale_during_failure")
-        return StageHandlerResult("FAILED", failure_code=failure_code)
