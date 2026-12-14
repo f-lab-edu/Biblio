@@ -7,6 +7,9 @@ from scipy.stats import mannwhitneyu
 
 from .compare_series import ALIASES, MIB, export
 
+STARTUP = 30
+EDGE_WINDOW = 30
+
 
 def percentile(values):
     if not len(values):
@@ -25,10 +28,10 @@ def slope(rows, key):
 
 def rate_metrics(result, start, rows, requests):
     seconds = result["args"]["duration"]
-    window = rows[30:seconds]
+    window = rows[STARTUP:seconds]
     end = start + seconds
     done = [v["t"] for v in result["terminal"].values() if v["status"] == "READY"]
-    goodput = sum(start+30 <= t < end for t in done)/(seconds-30)
+    goodput = sum(start+STARTUP <= t < end for t in done)/(seconds-STARTUP)
     wait = max(0, result.get("drained", result.get("stopped", end)) - end)
     extra = sum(t >= end for t in done)
     expected = result["args"]["count"]
@@ -38,8 +41,8 @@ def rate_metrics(result, start, rows, requests):
              and {r["index"] for r in requests} == set(range(expected))
              and all(r["start"] < end for r in requests))
     return dict(goodput=goodput, backlog_min=slope(window, "backlog")*60, queue_min=slope(window, "waiting")*60,
-                q_start=np.mean([r["waiting"] for r in window[:30]]),
-                q_end=np.mean([r["waiting"] for r in window[-30:]]),
+                q_start=np.mean([r["waiting"] for r in window[:EDGE_WINDOW]]),
+                q_end=np.mean([r["waiting"] for r in window[-EDGE_WINDOW:]]),
                 recovery=wait, recovered=extra, recovery_rps=extra/wait if wait else 0.,
                 generator_ok=valid, launch_ms=percentile(launch), dropped=result["ingress"]["dropped"])
 
@@ -97,7 +100,7 @@ def metrics_for_run(folder):
                  latency={k: dict(n=len(v), **percentile(v)) for k, v in sample.items()})
     if rate:
         stats.update(rate_metrics(r, start, timeline, requests))
-    main = timeline[30:duration] if rate else timeline
+    main = timeline[STARTUP:duration] if rate else timeline
     stats["resources"] = resource_metrics(main)
     for stage in ALIASES:
         if stage in r["calls"]:

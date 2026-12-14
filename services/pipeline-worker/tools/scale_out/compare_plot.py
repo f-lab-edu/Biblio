@@ -13,7 +13,7 @@ from matplotlib.ticker import MaxNLocator
 
 from .calibrate import BASE
 from .compare_series import MIB
-from .compare_stats import compare_distributions, metrics_for_run
+from .compare_stats import STARTUP, compare_distributions, metrics_for_run
 
 BLUE = "#1759AC"
 GREEN = "#087F68"
@@ -44,7 +44,7 @@ def draw(axes, rows, limit):
         ax.tick_params(length=0, pad=4, labelleft=True)
         ax.yaxis.set_major_locator(MaxNLocator(3, min_n_ticks=2))
         if limit:
-            ax.axvspan(0, 30, color="#EEEFF3", lw=0)
+            ax.axvspan(0, STARTUP, color="#EEEFF3", lw=0)
             ax.axvspan(limit, max(len(rows), limit), color="#FCEBDF", lw=0)
             ax.axvline(limit, color=ACCENT, linestyle="--", linewidth=.9)
     axes[0].fill_between(x, 0, series(rows, "waiting"), color="#CCDFF4", step="post")
@@ -73,7 +73,7 @@ def plot(name, number, pair, rate, duration, title):
     fig, axes = plt.subplots(len(LABELS), 2, sharex=True, sharey="row", figsize=(11.2, 9.15))
     fig.subplots_adjust(top=.86, bottom=.066, left=.154, right=.977, hspace=.33, wspace=.116)
     fig.text(.028, .964, f"{title}  ·  {number}회차", size=15, weight="bold")
-    desc = "회색은 최초 30초, 주황색은 유입 중단 후 배출 구간" if rate else "워밍업 제외  ·  단건 등록  ·  1초 간격"
+    desc = f"회색은 최초 {STARTUP}초, 주황색은 유입 중단 후 배출 구간" if rate else "워밍업 제외  ·  단건 등록  ·  1초 간격"
     fig.text(.029, .931, desc, size=9.5, color="#435C71")
     legend(fig, ["워커 1", "워커 2", "워커 3", "워커 4"], .447, .982)
     legend(fig, ["STT", "Vision", "임베딩"], .447, .948)
