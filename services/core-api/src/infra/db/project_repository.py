@@ -24,14 +24,13 @@ class ProjectRepository:
         await self.session.refresh(project) # DB에 저장된 최신 값을 다시 읽어서 project 객체로 => DB가 자동으로 채운 값을 Python 객체( ProjectResponse)에도 넣기 위해
         return project
 
-    async def get_for_user(self, project_id: UUID, requester_user_id: UUID) -> Project | None:
-        result = await self.session.execute(
-            select(Project).where(
-                Project.id == project_id,
-                Project.user_id == requester_user_id,
-            )
-        )
-        return result.scalar_one_or_none() 
+    async def get_for_user(
+        self, project_id: UUID, requester_user_id: UUID, *, for_update: bool = False,
+    ) -> Project | None:
+        statement = select(Project).where(Project.id == project_id, Project.user_id == requester_user_id)
+        if for_update:
+            statement = statement.with_for_update()
+        return await self.session.scalar(statement)
 
     # 유저의 프로젝트 목록 반환
     async def list_for_user(self, requester_user_id: UUID) -> list[ProjectWithVideoCount]:
@@ -47,27 +46,20 @@ class ProjectRepository:
         await self.session.flush()
         return project
 
-    async def mark_videos_deleting(self, project_id: UUID) -> dict[UUID, str]:
-        videos = list(
-            await self.session.scalars(
-                select(Video)
-                .where(Video.project_id == project_id)
-                .with_for_update()
-            )
+    async def mark_videos_deleting(self, project_id: UUID) -> None:
+        locked_ids = (
+            select(Video.id)
+            .where(Video.project_id == project_id, Video.status != "DELETING")
+            .order_by(Video.id)
+            .with_for_update()
+            .cte("locked_videos")
         )
-        previous_statuses = {video.id: video.status for video in videos}
-        for video in videos:
-            video.status = "DELETING"
-        await self.session.flush()
-        return previous_statuses
-
-    async def restore_video_statuses(self, statuses: dict[UUID, str]) -> None:
-        for video_id, status in statuses.items():
-            await self.session.execute(
-                update(Video)
-                .where(Video.id == video_id, Video.status == "DELETING")
-                .values(status=status, updated_at=func.now())
-            )
+        await self.session.execute(
+            update(Video)
+            .where(Video.id.in_(select(locked_ids.c.id)))
+            .values(status="DELETING", updated_at=func.now())
+            .execution_options(synchronize_session=False)
+        )
 
     async def update_title(self, project: Project, title: str) -> Project:
         project.title = title

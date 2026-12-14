@@ -1,8 +1,9 @@
 import asyncio
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 VideoMessageType = Literal["PREPROCESS_REQUEST", "DELETE_REQUEST", "PROJECT_DELETE_REQUEST"]
@@ -119,6 +120,20 @@ class BrokerClient(ABC):
     @abstractmethod
     async def publish(self, message: PublishableMessage) -> int | None:
         raise NotImplementedError
+
+    async def publish_batch_in_session(
+        self,
+        session: Any,
+        messages: Sequence[PublishableMessage],
+    ) -> list[int | None]:
+        """호출자의 DB 트랜잭션 안에서 메시지 묶음을 발행한다.
+
+        기본 구현은 DB 트랜잭션에 참여하지 못하는 브로커(in-memory 테스트 더블 등)용으로
+        session을 쓰지 않고 하나씩 publish한다. 이 경우 커밋 실패 시 발행 취소는 보장되지 않는다.
+        DB와 같은 트랜잭션으로 묶어야 하는 브로커는 이 메서드를 재정의한다.
+        """
+        del session
+        return [await self.publish(message) for message in messages]
 
     async def publish_with_retry(
         self,

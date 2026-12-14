@@ -8,7 +8,8 @@ from alembic.config import Config
 from docker.errors import DockerException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
 from src.core.config import Settings
@@ -29,6 +30,12 @@ def to_asyncpg_url(connection_url: str) -> str:
 
 @pytest.fixture(scope="session")
 def postgres_url() -> Generator[str, None, None]:
+    dedicated_url = os.environ.get("CORE_TEST_POSTGRES_URL")
+    if dedicated_url:
+        if not (make_url(dedicated_url).database or "").endswith("_test"):
+            raise ValueError("CORE_TEST_POSTGRES_URL must point to a disposable *_test database")
+        yield to_asyncpg_url(dedicated_url)
+        return
     try:
         container = PostgresContainer("pgvector/pgvector:pg16")
         container.start()

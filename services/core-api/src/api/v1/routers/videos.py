@@ -3,7 +3,14 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 
-from src.core.dependencies import get_broker_client, get_db_session_factory, get_storage_client
+from src.core.dependencies import (
+    DependencyContainer,
+    get_broker_client,
+    get_container,
+    get_db_session_factory,
+    get_storage_client,
+    video_creation_service,
+)
 from src.infra.broker import BrokerClient
 from src.infra.storage import StorageClient
 from src.middlewares.auth import AuthenticatedUser, get_current_user
@@ -14,6 +21,9 @@ from src.schemas.video_dto import (
     DeleteVideoResponse,
     ErrorResponse,
     ExternalUrlVideoCreateResponse,
+    ExternalVideoBatchRequest,
+    ExternalVideoBatchResponse,
+    LocalFileVideoCreateRequest,
     LocalFileVideoCreateResponse,
     PlaybackUrlResponse,
     RetryVideoResponse,
@@ -30,6 +40,7 @@ CurrentUser = Annotated[AuthenticatedUser, Depends(get_current_user)]
 DbSessionFactoryDependency = Annotated[Any, Depends(get_db_session_factory)]
 StorageClientDependency = Annotated[StorageClient, Depends(get_storage_client)]
 BrokerClientDependency = Annotated[BrokerClient, Depends(get_broker_client)]
+ContainerDependency = Annotated[DependencyContainer, Depends(get_container)]
 
 videos_router = APIRouter(
     prefix="/videos",
@@ -41,6 +52,7 @@ videos_router = APIRouter(
         404: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
         500: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
     },
 )
 
@@ -62,19 +74,25 @@ async def create_video(
     response: Response,
     payload: VideoCreateRequest,
     user: CurrentUser,
-    db_session_factory: DbSessionFactoryDependency,
-    storage_client: StorageClientDependency,
-    broker_client: BrokerClientDependency,
+    container: ContainerDependency,
 ) -> LocalFileVideoCreateResponse | ExternalUrlVideoCreateResponse:
     return await _create_video_response(
         request=request,
         response=response,
         payload=payload,
         user=user,
-        db_session_factory=db_session_factory,
-        storage_client=storage_client,
-        broker_client=broker_client,
+        container=container,
     )
+
+
+@videos_router.post("/batch", status_code=status.HTTP_202_ACCEPTED)
+async def create_external_video_batch(
+    payload: ExternalVideoBatchRequest,
+    user: CurrentUser,
+    container: ContainerDependency,
+) -> ExternalVideoBatchResponse:
+    service = await video_creation_service(container, local_file=False)
+    return await service.create_external_batch(payload, requester_user_id=user.requester_user_id)
 
 
 @project_videos_router.post(
@@ -88,18 +106,14 @@ async def create_project_video(
     project_id: UUID,
     payload: VideoCreateRequest,
     user: CurrentUser,
-    db_session_factory: DbSessionFactoryDependency,
-    storage_client: StorageClientDependency,
-    broker_client: BrokerClientDependency,
+    container: ContainerDependency,
 ) -> LocalFileVideoCreateResponse | ExternalUrlVideoCreateResponse:
     return await _create_video_response(
         request=request,
         response=response,
         payload=payload,
         user=user,
-        db_session_factory=db_session_factory,
-        storage_client=storage_client,
-        broker_client=broker_client,
+        container=container,
         project_id=project_id,
     )
 
@@ -317,16 +331,11 @@ async def _create_video_response(
     response: Response,
     payload: VideoCreateRequest,
     user: AuthenticatedUser,
-    db_session_factory: Any,
-    storage_client: StorageClient,
-    broker_client: BrokerClient,
+    container: DependencyContainer,
     project_id: UUID | None = None,
 ) -> LocalFileVideoCreateResponse | ExternalUrlVideoCreateResponse:
-    result = await VideoService(
-        db_session_factory=db_session_factory,
-        storage_client=storage_client,
-        broker_client=broker_client,
-    ).create_video(
+    service = await video_creation_service(container, local_file=isinstance(payload, LocalFileVideoCreateRequest))
+    result = await service.create_video(
         payload,
         requester_user_id=user.requester_user_id,
         trace_id=_request_trace_id(request),

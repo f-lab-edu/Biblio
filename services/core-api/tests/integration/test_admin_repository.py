@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from src.infra.db.admin_repository import AdminRepository
 from tests.support import SessionFactory
@@ -47,3 +48,28 @@ async def test_admin_repository_returns_none_for_missing_run(
         result = await repo.get_ml_pipeline_run(uuid4())
 
     assert result is None
+
+
+@pytest.mark.asyncio
+async def test_ingest_locks_allow_concurrent_inserts_and_block_lifecycle_updates(session_factory):
+    project_id = uuid4()
+    async with session_factory.begin() as session:
+        await session.execute(
+            text("INSERT INTO project (id, user_id, title) VALUES (:id, :user, 'load-test')"),
+            {"id": project_id, "user": uuid4()},
+        )
+    async with session_factory.begin() as reader, session_factory.begin() as other_reader:
+        for session in (reader, other_reader):
+            await session.execute(text("SET LOCAL lock_timeout = '1s'"))
+            projects = await AdminRepository(session).get_projects_for_ingest({project_id, uuid4()})
+            assert list(projects) == [project_id]
+        async with session_factory() as writer:
+            with pytest.raises(DBAPIError) as caught:
+                await writer.execute(
+                    text("SELECT id FROM project WHERE id=:id FOR UPDATE NOWAIT"), {"id": project_id},
+                )
+            assert caught.value.orig.sqlstate == "55P03"
+    async with session_factory.begin() as writer:
+        assert await writer.scalar(
+            text("SELECT id FROM project WHERE id=:id FOR UPDATE NOWAIT"), {"id": project_id},
+        ) == project_id

@@ -66,6 +66,36 @@ class Settings(BaseSettings):
         alias="FEEDBACK_ROLLBACK_QUEUE_NAME",
         min_length=1,
     )
+    # 외부 URL 영상 등록을 짧게 모아 한 트랜잭션으로 INSERT·발행한다.
+    external_ingest_batch_enabled: bool = Field(
+        default=True,
+        alias="EXTERNAL_INGEST_BATCH_ENABLED",
+    )
+    external_ingest_batch_max_size: int = Field(
+        default=512,
+        alias="EXTERNAL_INGEST_BATCH_MAX_SIZE",
+        ge=1,
+    )
+    external_ingest_batch_max_wait_ms: float = Field(
+        default=10.0,
+        alias="EXTERNAL_INGEST_BATCH_MAX_WAIT_MS",
+        ge=0,
+    )
+    external_ingest_queue_capacity: int = Field(
+        default=32768,
+        alias="EXTERNAL_INGEST_QUEUE_CAPACITY",
+        ge=1,
+    )
+    external_ingest_enqueue_timeout_ms: float = Field(
+        default=200.0,
+        alias="EXTERNAL_INGEST_ENQUEUE_TIMEOUT_MS",
+        ge=0,
+    )
+    external_ingest_max_concurrent_flushes: int = Field(
+        default=2,
+        alias="EXTERNAL_INGEST_MAX_CONCURRENT_FLUSHES",
+        ge=1,
+    )
 
 
 @lru_cache

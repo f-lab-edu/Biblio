@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from src.api.v1.router import api_v1_router
@@ -7,10 +10,18 @@ from src.middlewares.error_handler import register_exception_handlers
 from src.middlewares.trace import TraceIdMiddleware
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        await app.state.container.close()
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     app_settings = settings or get_settings()
 
-    app = FastAPI(title=app_settings.app_name)
+    app = FastAPI(title=app_settings.app_name, lifespan=_lifespan)
 
     @app.get("/health", tags=["system"])
     async def healthcheck() -> dict[str, str]:

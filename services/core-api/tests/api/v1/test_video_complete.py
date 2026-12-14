@@ -5,7 +5,6 @@ from httpx import AsyncClient
 
 from src.infra.db.video_repository import VideoRepository
 from src.infra.storage import MAX_UPLOAD_SIZE_BYTES
-from src.models.video import Video
 from tests.support import AppContext, auth_headers, build_video, create_token, seed_video
 
 
@@ -40,7 +39,7 @@ async def test_post_complete_returns_202_and_marks_video_uploaded(
 
 
 @pytest.mark.asyncio
-async def test_post_complete_republishes_for_uploaded_video(
+async def test_post_complete_does_not_republish_for_uploaded_video(
     app_context: AppContext,
     api_client: AsyncClient,
 ) -> None:
@@ -56,9 +55,7 @@ async def test_post_complete_republishes_for_uploaded_video(
 
     assert response.status_code == 202
     assert response.json()["status"] == "UPLOADED"
-    messages = app_context.app.state.container.broker_client.published_messages
-    assert len(messages) == 1
-    assert messages[0]["message_type"] == "PREPROCESS_REQUEST"
+    assert app_context.app.state.container.broker_client.published_messages == []
 
 
 @pytest.mark.asyncio
