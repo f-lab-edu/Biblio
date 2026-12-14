@@ -27,7 +27,7 @@ async def prepare_queues(db):
 async def empty_plan(session):
     query = "EXPLAIN (ANALYZE, WAL, BUFFERS, TIMING OFF, FORMAT JSON) " + _claim_sql(QUEUES[0])
     async with session.acquire() as connection:
-        result = json.loads(await connection.fetchval(query, QUEUES[0], session.owner))[0]["Plan"]
+        result = json.loads(await connection.fetchval(query, QUEUES[0], session.owner, None))[0]["Plan"]
     assert not result["Actual Rows"]
     return {key: result[key] for key in ("WAL Records", "WAL Bytes", "Shared Hit Blocks")}
 

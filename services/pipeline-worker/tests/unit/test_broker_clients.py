@@ -67,6 +67,7 @@ async def test_pgmq_consume_preserves_queue_metadata() -> None:
                 "msg_id": 42,
                 "message": {"message_type": "PREPROCESS_REQUEST"},
                 "enqueued_at": enqueued_at,
+                "visible_at": enqueued_at,
                 "read_ct": 3,
             }
         ]

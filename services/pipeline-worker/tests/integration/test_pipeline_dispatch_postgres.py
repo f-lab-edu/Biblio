@@ -174,6 +174,29 @@ async def test_claim_uses_visibility_order_and_keeps_future_messages_pending(pos
     assert await db.fetchval("SELECT read_ct FROM pgmq.q_normalize_video") == 0
 
 
+@pytest.mark.parametrize("delayed", [False, True])
+async def test_idle_poll_leaves_slot_free_for_other_workers(postgres, delayed):
+    db, _, worker = postgres
+    owner, client = await worker(limit=1)
+    if delayed:
+        await client.enqueue(QUEUE, {"part": 1})
+        await db.execute("UPDATE pgmq.q_normalize_video SET vt = now() + interval '1 hour'")
+
+    async with owner.acquire() as connection:
+        transaction = connection.transaction()
+        await transaction.start()
+    try:
+        assert not await client.consume(QUEUE)
+        free_slot = await db.fetchval("""
+            SELECT slot FROM pipeline_consumer_slot
+            WHERE queue_name = $1 AND owner IS NULL FOR UPDATE SKIP LOCKED
+        """, QUEUE)
+        assert free_slot == 1
+    finally:
+        async with owner.acquire():
+            await transaction.rollback()
+
+
 async def test_consumer_skips_locked_message_and_returns_for_it_after_unlock(postgres):
     db, _, worker = postgres
     _, client = await worker(limit=1)
@@ -195,6 +218,59 @@ async def test_consumer_skips_locked_message_and_returns_for_it_after_unlock(pos
         await client.ack(QUEUE, released.receipt_handle)
     assert not await client.consume(QUEUE)
     assert await db.fetchval("SELECT count(*) FROM pgmq.a_normalize_video") == 2
+
+
+@pytest.mark.parametrize("workload", [2, 40])
+async def test_skipped_oldest_is_revisited_without_waiting_for_queue_to_drain(postgres, workload):
+    db, _, worker = postgres
+    _, client = await worker(limit=1)
+    for index in range(workload):
+        await client.enqueue(QUEUE, {"index": index})
+    await db.execute("""
+        UPDATE pgmq.q_normalize_video
+        SET vt = now() - interval '1 minute' + (message->>'index')::integer * interval '1 millisecond'
+    """)
+    async with db.transaction():
+        await db.execute("SELECT msg_id FROM pgmq.q_normalize_video ORDER BY vt LIMIT 1 FOR UPDATE")
+        [second] = await client.consume(QUEUE)
+        assert second.payload["index"] == 1
+        await client.ack(QUEUE, second.receipt_handle)
+
+    received = [1]
+    async with asyncio.timeout(10):
+        for _ in range(workload - 1):
+            [delivery] = await client.consume(QUEUE)
+            received.append(delivery.payload["index"])
+            await client.ack(QUEUE, delivery.receipt_handle)
+    assert sorted(received) == list(range(workload))
+    assert received.index(0) <= 16
+
+
+@pytest.mark.parametrize("elapsed,additional", [(0, False), (0.251, True)])
+async def test_late_commit_is_recovered_on_window_miss_or_expiry(postgres, monkeypatch, elapsed, additional):
+    db, _, worker = postgres
+    _, client = await worker(limit=1)
+    now = 0.0
+    monkeypatch.setattr("src.infra.queue.pgmq_client.monotonic", lambda: now)
+    async with db.transaction():
+        await db.execute("""SELECT pgmq.send($1, '{"order": 0}'::jsonb)""", QUEUE)
+        await db.execute("UPDATE pgmq.q_normalize_video SET vt=now() - interval '1 minute'")
+        await client.enqueue(QUEUE, {"order": 1})
+        [committed] = await client.consume(QUEUE)
+        assert committed.payload["order"] == 1
+        await client.ack(QUEUE, committed.receipt_handle)
+
+    if additional:
+        await client.enqueue(QUEUE, {"order": 2})
+    now += elapsed
+    [late] = await client.consume(QUEUE)
+    assert late.payload["order"] == 0
+    await client.ack(QUEUE, late.receipt_handle)
+    if additional:
+        [last] = await client.consume(QUEUE)
+        assert last.payload["order"] == 2
+        await client.ack(QUEUE, last.receipt_handle)
+    assert not await client.consume(QUEUE)
 
 
 async def test_locked_interrupted_delivery_does_not_block_other_slots(postgres):

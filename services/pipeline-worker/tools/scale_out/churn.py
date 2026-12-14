@@ -22,7 +22,7 @@ async def sample(session):
         try:
             result = await db.fetchval(
                 "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) " + _claim_sql(QUEUE),
-                QUEUE, session.owner,
+                QUEUE, session.owner, None,
             )
         finally:
             await txn.rollback()

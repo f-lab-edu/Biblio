@@ -78,7 +78,7 @@ async def capture_plan(client, size):
             return
         await db.execute("BEGIN")
         try:
-            query = f"EXPLAIN (ANALYZE, BUFFERS) EXECUTE {name}('{QUEUE}', 0)"
+            query = f"EXPLAIN (ANALYZE, BUFFERS) EXECUTE {name}('{QUEUE}', 0, NULL)"
             rows = await db.fetch(query)
             (OUT / f"slots-{label}.plan").write_text("\n".join(row[0] for row in rows))
         finally:
