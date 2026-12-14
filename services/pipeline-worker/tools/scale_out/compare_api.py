@@ -92,4 +92,3 @@ if __name__ == "__main__":
     if directory.parent != OUT / "comparison":
         raise ValueError("Invalid experiment path")
     asyncio.run(run(directory, UUID(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "before"))
-

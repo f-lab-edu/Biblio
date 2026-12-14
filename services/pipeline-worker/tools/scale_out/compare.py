@@ -39,6 +39,16 @@ def save(folder, name, value):
     (folder / name).write_text(json.dumps(value, default=str, indent=2, ensure_ascii=False))
 
 
+def copy_delays(folder, offset):
+    samples = json.loads((BASE / "delays.json").read_text())
+    for stage in ("stt", "vision", "embed"):
+        delays = samples[stage]
+        if len(delays) != 24 or min(delays) <= 0:
+            raise ValueError("Expected 24 positive provider durations")
+        samples[stage] = delays[offset:] + delays[:offset]
+    save(folder, "delays.json", samples)
+
+
 def source(args, service):
     tree = OUT / "baseline-src" if args.side == "before" else ROOT
     path = tree / "services" / service
@@ -241,7 +251,7 @@ async def audit(db, args, folder, stats):
     stats["archives"] = {q: await db.fetchval(f"select count(*) from pgmq.a_{q.lower()}") for q in run.QUEUES}
     if args.workers:
         stats.update(burst.analyze(folder, stats["kills"]))
-        stats["incomplete"] = await burst.verify_results(db, ids, single_chunk=args.mode != "real")
+        stats["incomplete"] = await burst.verify_results(db, ids, single_chunk=args.mode == "short")
         stats["matched"] = await burst.verified_archives(db, require_trace=args.side == "after")
         stats["stuck"] = len(registered-set(stats["terminal"]))
         stats["attempts"] = dict(await db.fetchrow(RETRIES))
@@ -306,7 +316,7 @@ async def experiment(args):
     if args.mode == "short":
         save(folder, "delays.json", {s: [args.delay] for s in ("stt", "vision", "embed")})
     elif args.mode == "replay":
-        shutil.copyfile(BASE / "delays.json", folder / "delays.json")
+        copy_delays(folder, args.offset)
     stats = dict(args=vars(args), user=user, timeout=False)
     save(folder, "config.json", stats)
     db = await asyncpg.connect(DSN + ("_before" if legacy else ""), command_timeout=180)
@@ -346,6 +356,7 @@ if __name__ == "__main__":
     parser.add_argument("--rate", type=int, default=0)
     parser.add_argument("--duration", type=int, default=180)
     parser.add_argument("--delay", type=float, default=.25)
+    parser.add_argument("--offset", type=int, choices=range(24), default=0)
     parser.add_argument("--timeout", type=float, default=1800)
     parameters = parser.parse_args()
     parameters.workers = 0 if parameters.fault == "publish" else 4
@@ -354,4 +365,3 @@ if __name__ == "__main__":
     if parameters.mode == "real" and (parameters.count != 4 or parameters.rate or parameters.fault):
         parser.error("Only four real measured videos per run")
     asyncio.run(experiment(parameters))
-

@@ -6,8 +6,12 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from statistics import median
 
 from loguru import logger
+
+from src.infra.ai.embedding_client import EmbeddingBatchResult
+from src.infra.ai.google_stt_adapter import STTTranscriptionResult, TranscriptSegmentDTO, TranscriptWordDTO
 
 from .safety import OUT, URL, check_memory, offline
 from .worker import OfflineReplay, Settings, checked, replay
@@ -40,7 +44,7 @@ def next_delay(folder, stage, delays):
         index = os.fstat(counter.fileno()).st_size
         counter.write(".")
         counter.flush()
-    return delays[index % len(delays)]
+    return median(delays) if index == 0 else delays[(index - 1) % len(delays)]
 
 
 class TimedReplay(OfflineReplay):
@@ -60,6 +64,27 @@ class TimedReplay(OfflineReplay):
             self.record("return", key, stage=stage)
 
 
+class CalibratedReplay(TimedReplay):
+    """Replay the measured synthetic Korean transcript and the observed vector width."""
+
+    def probe_duration_ms(self, input_file):
+        return self.samples["duration_ms"]
+
+    async def transcribe(self, *, audio_uri, **kwargs):
+        message = replay.CURRENT.get().message
+        await self.delay("stt", f"{message.video_id}/{message.part_index}", 0)
+        result = self.samples["transcript"]
+        return STTTranscriptionResult(
+            [TranscriptSegmentDTO(**segment) for segment in result["segments"]],
+            result["stt_model_version"],
+            [TranscriptWordDTO(**word) for word in result["words"]],
+        )
+
+    async def embed_texts(self, texts, *, trace_id, model_version):
+        await self.delay("embed", replay.CURRENT.get().message.batch_id, 0)
+        return EmbeddingBatchResult([[.1] * self.samples["dimensions"] for _ in texts], model_version)
+
+
 async def main():
     folder = checked(Path(sys.argv[1]))
     mode, legacy = sys.argv[2], sys.argv[3] == "before"
@@ -76,7 +101,7 @@ async def main():
         adapter = ActualCalls(folder)
     else:
         offline()
-        adapter = TimedReplay(folder)
+        adapter = CalibratedReplay(folder) if mode == "replay" else TimedReplay(folder)
     settings = comparison_settings(legacy, mode)
     adapter.install()
     with tempfile.TemporaryDirectory(dir=folder / "workdirs") as tmp:
@@ -87,4 +112,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-

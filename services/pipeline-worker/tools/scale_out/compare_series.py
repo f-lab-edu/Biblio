@@ -1,0 +1,144 @@
+"""Export aligned RED/USE data; keep the raw monotonic and wall-clock event streams."""
+import csv
+import json
+from collections import Counter, defaultdict
+
+import numpy as np
+
+from .calibrate import read_lines
+from .compare_worker import LIMITS
+
+MIB = 1024 ** 2
+STAGES = tuple(LIMITS)
+ALIASES = dict(zip(STAGES, ("pre", "norm", "stt", "assembly", "vision", "embed"), strict=True))
+
+
+def table(path, records):
+    columns = list(dict.fromkeys(k for row in records for k in row))
+    with path.open("w", newline="") as target:
+        writer = csv.DictWriter(target, columns)
+        writer.writeheader()
+        writer.writerows(records)
+
+
+def responses(folder, rate):
+    return read_lines(folder / "k6-requests.log") if rate else read_lines(folder / "http.jsonl")[1:]
+
+
+def matched_events(folder, offset):
+    start, matched = {}, []
+    for event in read_lines(folder / "events.jsonl"):
+        key = event["pid"], event["stage"], event["key"]
+        if event["op"] in ("call", "start"):
+            start[key] = event["t"]
+        elif event["op"] in ("return", "end"):
+            began = start.pop(key)
+            matched.append(dict(stage=event["stage"], key=event["key"], pid=event["pid"], t=event["t"]+offset,
+                                elapsed=event["t"]-began, status=event.get("outcome", event.get("status", "ok"))))
+    return matched
+
+
+def aligned_readings(folder, tag, times):
+    raw = [row for row in read_lines(folder / (tag + ".jsonl")) if row["reading"] and
+           (tag != "docker" or isinstance(row["reading"], dict))]
+    stamps = np.array([r["t"] for r in raw])
+    if not len(stamps):
+        raise ValueError(f"No {tag} samples")
+    for t in times:
+        idx = np.argmin(abs(stamps-t))
+        yield raw[idx]["reading"], round(stamps[idx]-t, 4)
+
+
+def docker_fields(reading):
+    size = reading["MemUsage"].split()[0]
+    unit = next(u for u in ("MiB", "GiB", "KiB", "B") if size.endswith(u))
+    mib = float(size[:-len(unit)]) * {"MiB": 1, "GiB": 1024, "KiB": 1/1024, "B": 1/MIB}[unit]
+    return dict(db_cpu=float(reading["CPUPerc"].strip("%")), db_mib=mib, db_io=reading["BlockIO"])
+
+
+def process_fields(raw):
+    fields = {}
+    for name, sample in raw["procs"].items():
+        fields.update({f"{name}_{k}": v for k, v in sample.items()})
+    return fields
+
+
+def stage_fields(raw):
+    fields = {}
+    for stage, counter in raw["stages"].items():
+        name = ALIASES[stage]
+        fields.update({f"{name}_{k}": v for k, v in counter.items()})
+        fields[name + "_cap"] = LIMITS[stage]
+        fields[name + "_idle"] = int(counter["waiting"] > 0 and counter["busy"] < LIMITS[stage])
+    return fields
+
+
+def base_fields(raw, start):
+    row = {key: value for key, value in raw.items() if key not in ("stages", "procs")}
+    row.update(elapsed=raw["t"]-start, waiting=sum(x["waiting"] for x in raw["stages"].values()),
+               backlog=raw["registered"] - raw["ready"] - raw["failed"])
+    row.update(process_fields(raw))
+    row.update(stage_fields(raw))
+    return row
+
+
+def counters(requests, terminal, events, start):
+    def bucket(t):
+        return int(np.floor(t-start))
+
+    counts = defaultdict(Counter)
+    for request in requests:
+        counts[bucket(request["due"])]["offered"] += 1
+        counts[bucket(request["start"])]["sent"] += 1
+        status = request["status"]
+        code = "accepted" if status == 202 else ("refused" if status == 503 else "http_errors")
+        counts[bucket(request["end"])][code] += 1
+    for event in terminal.values():
+        counts[bucket(event["t"])]["completed" if event["status"] == "READY" else "errors"] += 1
+    for event in events:
+        stage = event["stage"]
+        name = ALIASES.get(stage, stage + "_call")
+        key = name + ("_ok" if event["status"] in ("ok", "SUCCEEDED") else "_errors")
+        counts[bucket(event["t"])][key] += 1
+        counts[bucket(event["t"]-event["elapsed"])][name + "_started"] += 1
+    return counts
+
+
+def aligned(folder, start, stop, requests, result, events):
+    samples = read_lines(folder / "samples.jsonl")
+    stamps = np.array([s["t"] for s in samples])
+    counts = counters(requests, result["terminal"], events, start)
+    times = start + np.arange(int(np.ceil(stop-start)))
+    docker = list(aligned_readings(folder, "docker", times))
+    gpu = list(aligned_readings(folder, "gpu", times)) if (folder / "gpu.jsonl").exists() else []
+    for i, t in enumerate(times):
+        sample = samples[int(np.argmin(abs(stamps-t)))]
+        row = base_fields(sample, start)
+        row.update(second=i, offset_s=sample["t"]-t, docker_offset_s=docker[i][1], **docker_fields(docker[i][0]))
+        if gpu:
+            _, util, mem, _ = gpu[i][0].split(",")
+            row.update(gpu_percent=int(util), gpu_mib=int(mem))
+        row.update({key: counts[i][key] for key in
+                    ("offered", "sent", "accepted", "completed", "refused", "http_errors", "errors")})
+        row.update(counts[i])
+        yield row
+
+
+def export(folder):
+    result = json.loads((folder / "result.json").read_text())
+    args = result["args"]
+    requests = responses(folder, args["rate"])
+    start = min(x["due"] for x in requests)
+    stop = result.get("drained") or result["stopped"]
+    events = matched_events(folder, result["start"] - result["mono"])
+    timeline = list(aligned(folder, start, stop, requests, result, events))
+    table(folder / "timeline.csv", timeline)
+    table(folder / "durations.csv", events)
+    for req in requests:
+        req["http_ms"] = (req["end"]-req["due"])*1000
+        outcome = result["terminal"].get(req["video"])
+        if outcome:
+            req["final"] = outcome["status"]
+            req["seconds"] = outcome["t"] - req["due"]
+    table(folder / "videos.csv", requests)
+    return result, requests, timeline, events

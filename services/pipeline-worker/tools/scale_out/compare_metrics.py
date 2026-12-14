@@ -161,6 +161,8 @@ async def statements(db, folder, name):
 
 
 async def plans(db, folder, legacy):
+    from src.infra.queue.pgmq_client import _claim_sql
+
     if legacy:
         sql = """SELECT r.id,r.video_id FROM pipeline_run r JOIN video v ON v.id=r.video_id
             WHERE r.is_active IS TRUE AND r.normalization_status='READY' AND v.status<>'DELETING'
@@ -171,4 +173,13 @@ async def plans(db, folder, legacy):
     async with db.transaction():
         rows = await db.fetch("EXPLAIN (ANALYZE, BUFFERS) " + sql)
     (folder / "normalize.plan").write_text(sql + "\n" + "\n".join(r[0] for r in rows))
-
+    queue = "TRANSCRIBE_PART"
+    command = "SELECT * FROM pgmq.read($1, $2, $3)" if legacy else _claim_sql(queue)
+    bindings = (queue, 120, 1) if legacy else (queue, -1, None)
+    transaction = db.transaction()
+    await transaction.start()
+    try:
+        plan = await db.fetch("EXPLAIN (ANALYZE, BUFFERS) " + command, *bindings)
+        (folder / "read.plan").write_text(command + "\n" + "\n".join(row[0] for row in plan))
+    finally:
+        await transaction.rollback()
