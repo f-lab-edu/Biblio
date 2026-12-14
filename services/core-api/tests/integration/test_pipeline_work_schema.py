@@ -26,20 +26,29 @@ async def test_pipeline_work_tables_and_active_run_index_exist(
                 SELECT indexname, indexdef
                 FROM pg_indexes
                 WHERE schemaname = 'public'
-                  AND tablename = 'pipeline_run'
+                  AND tablename IN ('pipeline_run', 'pipeline_chunk_work', 'vector_index_entry',
+                                    'transcript_segment', 'chunk', 'asset')
                 """
             )
         )
 
-    assert {row.table_name for row in table_rows} >= {
+    names = {row.table_name for row in table_rows}
+    assert "pipeline_stage_schedule" not in names
+    assert names >= {
         "pipeline_run",
         "pipeline_audio_part",
         "pipeline_chunk_work",
         "pipeline_embedding_batch",
-        "pipeline_stage_schedule",
+        "pipeline_consumer_slot",
+        "pipeline_worker_policy",
     }
     indexes = {row.indexname: row.indexdef for row in index_rows}
     assert "uq_pipeline_run_active_video" in indexes
+    assert "idx_pipeline_chunk_work_batch" in indexes
+    assert "idx_vector_index_entry_video" in indexes
+    assert "idx_transcript_segment_video" in indexes
+    assert {"idx_pipeline_chunk_work_chunk", "idx_vector_index_entry_chunk", "idx_chunk_keyframe_asset",
+            "idx_chunk_video", "idx_asset_video"} <= indexes.keys()
     assert "WHERE is_active" in indexes["uq_pipeline_run_active_video"]
 
 
@@ -143,4 +152,18 @@ async def test_pipeline_work_schema_rejects_duplicate_active_runs(
                 ),
                 {"video_id": video_id},
             )
+        await session.rollback()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("slot", "owner", "message_id"), [(2, None, 22), (2, 3, None), (1, 2, 22)])
+async def test_slots_require_unique_position_and_paired_ownership(session_factory, slot, owner, message_id):
+    insert = text("""
+        INSERT INTO pipeline_consumer_slot(queue_name, slot, owner, message_id)
+        VALUES ('NORMALIZE_VIDEO', :slot, :owner, :message)
+    """)
+    async with session_factory() as session:
+        await session.execute(insert, {"slot": 1, "owner": 1, "message": 21})
+        with pytest.raises(IntegrityError):
+            await session.execute(insert, {"slot": slot, "owner": owner, "message": message_id})
         await session.rollback()
