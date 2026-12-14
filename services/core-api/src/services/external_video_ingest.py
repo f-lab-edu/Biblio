@@ -5,10 +5,13 @@
 - `DirectExternalVideoIngest`: 요청 하나를 곧바로 writer에 넘긴다(일괄 수집을 끈 경우).
 - `ExternalVideoIngestBatcher`: 요청을 유한 큐에 넣고 짧게 모아 writer에 넘긴다.
   큐가 가득 차 정해진 시간 안에 자리가 나지 않으면 503으로 거절해 DB를 보호한다.
+  큐에 들어온 뒤 저장까지의 대기는 `ingest_timeout_seconds`로 한정한다. writer에 넘기기 전에
+  시한이 지나면 저장되지 않은 것이 확실하므로 503, writer가 시작된 뒤의 시한 초과·취소는
+  커밋 여부를 알 수 없으므로 500으로 끝낸다.
 """
 
 import asyncio
-from collections import deque
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -122,12 +125,15 @@ class IngestBatchPolicy:
     queue_capacity: int
     enqueue_timeout_seconds: float
     max_concurrent_flushes: int
+    ingest_timeout_seconds: float = 60.0
 
 
-@dataclass(slots=True)
+# 큐에서 꺼내 대기열에서 제거할 때 값이 아니라 객체 자체로 찾도록 eq를 끈다.
+@dataclass(slots=True, eq=False)
 class _PendingIngest:
     requests: Sequence[ExternalVideoIngestRequest]
     result: asyncio.Future[list[IngestOutcome]] = field(repr=False)
+    deadline: float = 0.0
 
 
 class ExternalVideoIngestBatcher:
@@ -145,7 +151,7 @@ class ExternalVideoIngestBatcher:
     ) -> None:
         self._flush_batch = flush_batch
         self._policy = policy
-        self._queue: deque[_PendingIngest] = deque()
+        self._queue: OrderedDict[_PendingIngest, int] = OrderedDict()
         self._queued_videos = 0
         self._closed = False
         self._has_work = asyncio.Event()
@@ -167,12 +173,23 @@ class ExternalVideoIngestBatcher:
         await self._enqueue(pending)
         if self._collector is None or self._collector.done():
             self._collector = loop.create_task(self._collect_until_empty())
-        return [_unwrap_outcome(outcome) for outcome in await pending.result]
+        try:
+            outcomes = await pending.result
+        except asyncio.CancelledError:
+            if weight := self._queue.pop(pending, 0):
+                self._queued_videos -= weight
+                self._has_space.set()
+            raise
+        return [_unwrap_outcome(outcome) for outcome in outcomes]
 
     async def close(self) -> None:
-        """Finish all admitted transactions before releasing the application's DB pool."""
+        """Finish all admitted transactions before releasing the application's DB pool.
+
+        수집을 마치고 저장 중인 묶음은 각 기한에 맞춰 취소를 요청한다.
+        """
         self._closed = True
         self._has_space.set()
+        self._has_work.set()
         if self._collector is not None:
             await self._collector
         if self._flush_tasks:
@@ -190,7 +207,8 @@ class ExternalVideoIngestBatcher:
                 raise ServiceUnavailableError("Video ingest queue is full. Retry later.") from exc
         if self._closed:
             raise ServiceUnavailableError("Video ingestion is shutting down. Retry later.")
-        self._queue.append(pending)
+        pending.deadline = asyncio.get_running_loop().time() + self._policy.ingest_timeout_seconds
+        self._queue[pending] = weight
         self._queued_videos += weight
         self._has_work.set()
 
@@ -198,6 +216,10 @@ class ExternalVideoIngestBatcher:
         while self._queue:
             await self._flush_slots.acquire()
             batch = await self._take_batch()
+            if not batch:
+                # 슬롯을 기다리는 동안 대기 시한 초과·취소로 큐가 비었을 수 있다.
+                self._flush_slots.release()
+                continue
             task = asyncio.create_task(self._flush(batch))
             self._flush_tasks.add(task)
             task.add_done_callback(self._flush_tasks.discard)
@@ -210,36 +232,47 @@ class ExternalVideoIngestBatcher:
         while remaining:
             if not self._queue:
                 self._has_work.clear()
-                if loop.time() >= deadline:
+                if not batch or self._closed or loop.time() >= deadline:
                     break
                 try:
                     async with asyncio.timeout_at(deadline):
                         await self._has_work.wait()
                 except TimeoutError:
                     break
-            weight = len(self._queue[0].requests)
+                continue
+            pending, weight = next(iter(self._queue.items()))
             if weight > remaining:
                 break
-            batch.append(self._queue.popleft())
+            self._queue.popitem(last=False)
+            batch.append(pending)
+            deadline = min(deadline, pending.deadline)
             self._queued_videos -= weight
             remaining -= weight
             self._has_space.set()
         return batch
 
     async def _flush(self, batch: list[_PendingIngest]) -> None:
+        live = _drop_expired(batch, asyncio.get_running_loop().time())
         try:
-            requests = [request for pending in batch for request in pending.requests]
-            outcomes = await self._flush_batch(requests)
-            _resolve_batch(batch, outcomes)
+            if live:
+                await self._write_live(live)
+        except asyncio.CancelledError:
+            _fail_batch(live, ApiError("Video ingest was interrupted; save status is unknown."))
+            raise
+        except TimeoutError as exc:
+            _log_batch_failure(live, exc)
+            _fail_batch(live, ApiError("Video ingest timed out; save status is unknown."))
         except Exception as exc:  # 묶음 전체 실패는 각 요청에 그대로 전달한다.
-            log_error(
-                "video.ingest.batch.failed",
-                batch_size=len(batch),
-                error_type=type(exc).__name__,
-            )
-            _fail_batch(batch, exc)
+            _log_batch_failure(live, exc)
+            _fail_batch(live, exc)
         finally:
             self._flush_slots.release()
+
+    async def _write_live(self, live: list[_PendingIngest]) -> None:
+        requests = [request for pending in live for request in pending.requests]
+        async with asyncio.timeout_at(live[0].deadline):
+            outcomes = await self._flush_batch(requests)
+        _resolve_batch(live, outcomes)
 
 
 def build_ingest_batch_policy(settings: Any) -> IngestBatchPolicy:
@@ -249,6 +282,22 @@ def build_ingest_batch_policy(settings: Any) -> IngestBatchPolicy:
         queue_capacity=settings.external_ingest_queue_capacity,
         enqueue_timeout_seconds=settings.external_ingest_enqueue_timeout_ms / 1000,
         max_concurrent_flushes=settings.external_ingest_max_concurrent_flushes,
+        ingest_timeout_seconds=settings.external_ingest_timeout_sec,
+    )
+
+
+def _drop_expired(batch: list[_PendingIngest], now: float) -> list[_PendingIngest]:
+    """writer에 넘기기 전에 시한이 지난 항목은 저장되지 않은 것이 확실하므로 503으로 끝낸다."""
+    expired = [pending for pending in batch if pending.deadline <= now]
+    _fail_batch(expired, ServiceUnavailableError("Video ingest timed out before saving. Retry later."))
+    return [pending for pending in batch if pending.deadline > now and not pending.result.done()]
+
+
+def _log_batch_failure(batch: list[_PendingIngest], exc: BaseException) -> None:
+    log_error(
+        "video.ingest.batch.failed",
+        batch_size=len(batch),
+        error_type=type(exc).__name__,
     )
 
 

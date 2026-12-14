@@ -17,12 +17,16 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from src.core.config import Settings
 from src.infra.broker import BrokerMessage, BrokerPublishError
 from src.infra.inmemory_storage import InMemoryStorageClient
 from src.infra.pgmq_client import PGMQBrokerClient
 from src.middlewares.error_handler import ApiError, ConflictError
 from src.models.admin_ops import Project
 from src.schemas.video_dto import ExternalUrlVideoCreateRequest, ExternalVideoBatchRequest, VideoCompleteRequest
+from src.services.external_video_ingest import (
+    ExternalVideoIngestBatcher, ExternalVideoIngestWriter, build_ingest_batch_policy,
+)
 from src.services.project_service import ProjectService
 from src.services.video_service import VideoService
 from tests.support import build_video, seed_video
@@ -146,6 +150,54 @@ async def _wait_for_contention(session_factory, holder):
     reason="PGMQ and migrated video tables must share the same test database",
 )
 class TestVideoIngestTransaction:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("after_publish", [False, True])
+    async def test_ingest_timeout_releases_locks_and_rolls_back_the_entire_batch(
+        self, session_factory, pgmq_session_factory, after_publish,
+    ):
+        _, queue = pgmq_session_factory
+        user, project, original = await _deletion_inputs(session_factory)
+        broker = _HoldFirstPublish(queue) if after_publish else _IsolatedBroker(queue)
+        writer = ExternalVideoIngestWriter(db_session_factory=session_factory, broker_client=broker)
+        settings = Settings.model_construct(external_ingest_timeout_sec=1.0)
+        batcher = ExternalVideoIngestBatcher(
+            flush_batch=writer.write, policy=build_ingest_batch_policy(settings),
+        )
+        service = VideoService(
+            db_session_factory=session_factory, storage_client=None,
+            broker_client=broker, external_video_ingest=batcher,
+        )
+        item = ExternalUrlVideoCreateRequest(
+            title="timeout", category="IT", input_type="EXTERNAL_URL", source_url="https://youtu.be/offline",
+        )
+        batch = ExternalVideoBatchRequest(project_id=project, videos=[item] * 4)
+
+        async with asyncio.timeout(12):
+            try:
+                async with session_factory.begin() as blocker:
+                    if not after_publish:
+                        await blocker.execute(text("SELECT id FROM project FOR UPDATE"))
+                        holder = await blocker.scalar(text("SELECT pg_backend_pid()"))
+                    pending = asyncio.create_task(service.create_external_batch(batch, requester_user_id=user))
+                    if after_publish:
+                        await broker.lock_holder
+                    else:
+                        await _wait_for_contention(session_factory, holder)
+                    with pytest.raises(ApiError) as failure:
+                        await pending
+                    assert failure.value.status_code == 500
+                assert not await _read_payloads(session_factory, queue)
+                async with session_factory() as session:
+                    assert set(await session.scalars(text("SELECT id FROM video"))) == set(original)
+                receipts = await service.create_external_batch(batch, requester_user_id=user)
+            finally:
+                if after_publish:
+                    broker.resume.set()
+                async with asyncio.timeout(3):
+                    await batcher.close()
+        payloads = await _read_payloads(session_factory, queue)
+        assert [payload["video_ids"] for payload in payloads] == [[str(v.video_id)] for v in receipts.videos]
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize("retry", [False, True])
     async def test_concurrent_requests_publish_once(self, session_factory, pgmq_session_factory, retry):

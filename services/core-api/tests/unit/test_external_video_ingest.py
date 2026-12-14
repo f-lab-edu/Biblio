@@ -306,6 +306,122 @@ class TestExternalVideoIngestBatcher:
         assert batcher._collector.done()
 
 
+class _StallingFlush:
+    """첫 호출부터 `stall_calls`번째 호출까지 writer가 멈춘 것처럼 응답하지 않는다."""
+
+    def __init__(self, *, stall_calls: int = 1) -> None:
+        self.calls: list[list[ExternalVideoIngestRequest]] = []
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self._stall_calls = stall_calls
+
+    async def __call__(self, requests):
+        self.calls.append(list(requests))
+        self.started.set()
+        if len(self.calls) <= self._stall_calls:
+            await self.release.wait()
+        return [request.video.id for request in requests]
+
+
+class TestExternalVideoIngestTimeout:
+    @pytest.mark.asyncio
+    async def test_stalled_writer_ends_with_500_and_frees_slot_for_next_request(self) -> None:
+        flush = _StallingFlush()
+        batcher = ExternalVideoIngestBatcher(
+            flush_batch=flush,
+            policy=_policy(max_wait_seconds=0, ingest_timeout_seconds=0.05),
+        )
+
+        async with asyncio.timeout(2):
+            with pytest.raises(ApiError) as exc_info:
+                await batcher.submit(_ingest_request())
+            follow_up = _ingest_request()
+            assert await batcher.submit(follow_up) == follow_up.video.id
+            await batcher.close()
+
+        assert type(exc_info.value) is ApiError
+        assert "save status is unknown" in exc_info.value.message
+        assert len(flush.calls) == 2
+
+    @pytest.mark.asyncio
+    async def test_item_expired_before_writer_gets_503_and_is_not_written(self) -> None:
+        # 수집 태스크가 묶음을 더 모으는 동안 첫 항목의 시한이 지난다.
+        flush = _RecordingFlush()
+        batcher = ExternalVideoIngestBatcher(
+            flush_batch=flush,
+            policy=_policy(max_batch_size=2, max_wait_seconds=0.2, ingest_timeout_seconds=0.05),
+        )
+
+        async with asyncio.timeout(2):
+            with pytest.raises(ServiceUnavailableError, match="before saving"):
+                await batcher.submit(_ingest_request())
+            await batcher.close()
+
+        assert flush.batch_sizes == []
+
+    @pytest.mark.asyncio
+    async def test_cancelled_queued_request_is_withdrawn_before_writer(self) -> None:
+        flush = _StallingFlush()
+        batcher = ExternalVideoIngestBatcher(
+            flush_batch=flush,
+            policy=_policy(max_batch_size=1, max_wait_seconds=0, ingest_timeout_seconds=5),
+        )
+        in_flight_request = _ingest_request()
+        in_flight = asyncio.create_task(batcher.submit(in_flight_request))
+        await flush.started.wait()
+        queued = asyncio.create_task(batcher.submit(_ingest_request()))
+        await asyncio.sleep(0)
+
+        queued.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await queued
+        flush.release.set()
+
+        async with asyncio.timeout(2):
+            assert await in_flight == in_flight_request.video.id
+            await batcher.close()
+        assert flush.calls == [[in_flight_request]]
+
+    @pytest.mark.asyncio
+    async def test_cancelled_flush_fails_requests_with_500_and_reraises(self) -> None:
+        flush = _StallingFlush()
+        batcher = ExternalVideoIngestBatcher(
+            flush_batch=flush,
+            policy=_policy(max_wait_seconds=0, ingest_timeout_seconds=5),
+        )
+        submitted = asyncio.create_task(batcher.submit(_ingest_request()))
+        await flush.started.wait()
+        [flush_task] = batcher._flush_tasks
+
+        flush_task.cancel()
+        async with asyncio.timeout(2):
+            with pytest.raises(ApiError, match="interrupted") as exc_info:
+                await submitted
+            with pytest.raises(asyncio.CancelledError):
+                await flush_task
+            follow_up = _ingest_request()
+            assert await batcher.submit(follow_up) == follow_up.video.id
+
+        assert type(exc_info.value) is ApiError
+
+    @pytest.mark.asyncio
+    async def test_close_returns_within_timeout_while_writer_is_stalled(self) -> None:
+        flush = _StallingFlush()
+        batcher = ExternalVideoIngestBatcher(
+            flush_batch=flush,
+            policy=_policy(max_wait_seconds=0, ingest_timeout_seconds=0.05),
+        )
+        submitted = asyncio.create_task(batcher.submit(_ingest_request()))
+        await flush.started.wait()
+
+        async with asyncio.timeout(2):
+            await batcher.close()
+            with pytest.raises(ApiError, match="save status is unknown"):
+                await submitted
+        with pytest.raises(ServiceUnavailableError, match="shutting down"):
+            await batcher.submit(_ingest_request())
+
+
 class _FakeScalarResult:
     def __init__(self, values: list[int]) -> None:
         self._values = values

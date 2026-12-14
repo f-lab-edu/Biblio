@@ -96,6 +96,12 @@ class Settings(BaseSettings):
         alias="EXTERNAL_INGEST_MAX_CONCURRENT_FLUSHES",
         ge=1,
     )
+    # 대기열에 들어온 뒤 DB 저장까지 기다리는 최대 시간(초).
+    external_ingest_timeout_sec: float = Field(
+        default=60.0,
+        alias="EXTERNAL_INGEST_TIMEOUT_SEC",
+        gt=0,
+    )
 
 
 @lru_cache
