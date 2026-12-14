@@ -1,0 +1,310 @@
+# 영상 파이프라인 분산 처리와 장애 복구
+
+2026-12-14 · `refactor/pipeline-scale-out` · 변경 전 `dda96d8`
+
+| 최종 검증 | 접수 | 전체 완료 |
+|---|---|---|
+| 단건 HTTP 64,000개 | 25.22초, 초당 2,537개 | 접수만 측정 |
+| 일괄 HTTP 4,096개, 영상 1,048,576건 | 25.09초, 초당 41,789건 | 접수만 측정 |
+| 단건 HTTP 2,048개, 워커 6→8개와 4회 교체 | 4.73초 | 90.18초, 초당 22.71건 |
+
+**두 접수 시험에서 성공 응답과 DB 영상, 전처리 메시지가 모두 일치했다.** 워커를 멈추고 영상과 메시지 커밋 후 성공 응답을 받기까지 측정했다. 이전 같은 규모의 단건 시험은 초당 7,536~10,027개였다. 일괄 512,000건에서는 초당 50,955건을 접수했다.
+
+**워커 교체 중 중단 작업 인계는 117.76~194.59ms 걸렸다.** 별도 단건 32,768개 시험 두 번에서도 워커 8개 중 4개를 종료했고 전부 완료했다. 모의 영상 기준 초당 완료량은 각각 33.01건과 16.72건이었다. 접수율이 완료율보다 오래 높게 유지되면 큐와 보관함의 디스크 사용량이 계속 늘어난다. 실제 클라우드의 지속 처리량은 별도 측정이 필요하다.
+
+## 어디에서 막혔고 무엇을 바꿨나
+
+| 경로 | 관측한 문제 | 변경 후 |
+|---|---|---|
+| 서비스 직접 호출, 프로세스 1개 | 영상마다 새 연결을 열었다. 1,000건 중 6건, 3,000건 중 1,953건이 풀 대기 30초를 넘겼다. | 3,000건을 0.41초에, 30,000건을 3.91초에 모두 받았다. 50,000건에서는 16,208건을 거절했다. |
+| 영상 저장과 발행 | 저장 후 발행에 실패하면 메시지가 없는 영상이 남을 수 있었다. | `unnest` 일괄 INSERT와 `pgmq.send_batch`를 한 트랜잭션에서 실행한다. 로컬 업로드 완료·실패 재시도·영상 및 프로젝트 삭제도 각각 상태 변경과 발행을 묶었다. |
+| 작업 배정 | 전역 잠금 아래 대기 테이블을 검색하고 빈자리만큼만 발행했다. | 결과를 저장할 때 다음 작업을 모두 큐에 넣고 소비자가 전역 슬롯을 얻은 뒤 처리한다. |
+| 워커 종료 | 가시성 제한을 12초로 줄여도 인계에 12,065.87ms가 걸렸다. | 같은 규모의 60건 실험에서 다른 워커가 119.00ms 만에 이어받았다. |
+| DB 접속 폭주 | 워커 64개가 동시에 접속하자 8개만 승인해도 연결은 64개까지 늘었다. | 일반 로그인 계정의 접속 제한과 앱의 예약 한도를 함께 썼다. 동시 접속 64회 중 8개 승인, 소유권 연결 최대 8개였다. |
+| 대량 삭제 | 20,000건 완료 후 청크 삭제가 60초를 넘겨 정리 트랜잭션이 롤백됐다. | `0019`로 외래 키를 참조하는 열 5개에 인덱스를 만들었다. 같은 데이터의 정리가 3.395초에 끝났다. |
+
+### 접수와 과부하 제어
+
+`POST /api/v1/videos`와 프로젝트별 단건 경로를 유지했다. `POST /api/v1/videos/batch`는 한 사용자와 프로젝트의 외부 URL 영상 최대 256건을 `videos` 배열로 받는다. 202 응답에는 입력 순서대로 영상별 `video_id`와 `trace_id`가 있다. 각 영상의 메시지는 독립적이다.
+
+프로세스당 최대 32,768건을 대기시키고 최대 10ms 동안 512건까지 모은다. 요청 하나를 여러 트랜잭션으로 나누지 않는다. 대기열 진입이 200ms를 넘으면 503을 반환한다. 200ms는 전체 응답 제한과 별개다. 같은 묶음에서 DB 오류가 나면 묶음 전체를 롤백할 수 있다. 진입 기한을 20ms로 줄이고 저장을 멈춘 시험에서 다음 요청을 20.22ms에 거절했지만 먼저 받은 두 요청과 서버 종료는 1초 뒤에도 대기 중이었다. 지금은 `EXTERNAL_INGEST_TIMEOUT_SEC`로 대기열 진입부터 저장까지의 기한을 정한다. 기본 60초이며 묶음 중 첫 요청의 기한을 적용한다. 저장 전 만료는 503, 저장 도중 시간 초과로 커밋 여부를 모르면 500이다.
+
+| 로컬 TCP, API 수 × 소켓 상한 | 제출 요청 | 접수한 영상 | 503으로 거절한 영상 | 경과 시간 | API DB 연결 최대 |
+|---|---:|---:|---:|---:|---:|
+| 단건 16 × 32 | 64,000 | 64,000 | 0 | 10.64초 | 32 |
+| 단건 16 × 256 | 64,000 | 64,000 | 0 | 6.50초 | 27 |
+| 단건 16 × 256, 최종 확인 | 64,000 | 64,000 | 0 | 25.22초 | 16 |
+| 단건 16 × 768 | 64,000 | 64,000 | 0 | 7.24초 | 32 |
+| 단건 16 × 1,024 | 64,000 | 64,000 | 0 | 8.02초 | 32 |
+| 일괄 8 × 160, 한 번에 제출 | 1,256 | 277,632 | 42,368 | 6.03초 | 16 |
+| 일괄 8 × 160, 두 차례로 분할 | 1,256 | 320,000 | 0 | 6.75초 | 16 |
+| 일괄 8 × 32, 요청당 256건 | 2,000 | 512,000 | 0 | 10.05초 | 16 |
+| 일괄 8 × 32, 최종 확인 | 4,096 | 1,048,576 | 0 | 25.09초 | 16 |
+
+- 프로세스마다 같은 이벤트 루프에서 Uvicorn과 클라이언트를 실행했다. JWT와 실제 PostgreSQL을 사용했고 TLS와 프록시는 제외했다. 512,000건은 httpx, 나머지는 두 등록 경로의 HTTP/1.1 연결을 재사용하는 클라이언트다. 성공 응답과 영상·추적 ID, 메시지를 대조했다. 누락·고아 행·중복 발행은 각각 0건이었다.
+- `final-single-64000.log`에서 동시 요청은 최대 4,096개, 접수 시간은 25.22초였다. 저장 기한과 검증기를 변경한 뒤 얻은 값이다. 검증기는 접수 시간 집계 이후 실행된다. 이전 6.50초와의 차이는 원인을 확정하지 못했다.
+- `million-stream.log`에서는 256건씩 최대 256개 요청이 겹쳤다. 초당 HTTP 요청은 163.24개, 영상은 41,789건이었다. API 연결은 최대 16개였다. 정리에 59.90초가 걸렸다. 검증 시 최소 여유 메모리는 4,226MiB였고 영상과 전처리 큐의 크기는 인덱스 포함 약 389MiB와 403MiB였다.
+- 앞선 시험에서 소켓 상한 256 / 768 / 1,024개에서 요청 처리 시간이 겹친 최대 건수는 3,923 / 12,288 / 16,348개였다. 초당 접수량은 9,853 / 8,836 / 7,985개였다. 128,000개 추가 시험은 uvloop 13.54초, asyncio 12.83초로 둘 다 전부 접수했다.
+- ASGI에서 프로세스 12개가 영상 98,304건을 제출했다. 프로세스당 동시 저장 4개에서는 연결 32개를 모두 쓰고 54,784건이 503을 받았다. 2개로 줄이자 연결 24개로 전부 접수했다. 프로세스 8개, 256,000건에서 초당 접수량이 23,342 → 21,109건으로 낮아지는 비용을 감수하고 기본값을 **2개**로 정했다. 이 설정도 ASGI로 한꺼번에 320,000건을 보내면 48,320~49,664건을 거절했다.
+- 단건 64,000개를 모두 접수·대조한 뒤 실험 데이터 삭제가 한 번 60초를 넘겼다. 같은 지연이 재현되지 않아 원인은 미확정이다. 통계 갱신 후 같은 데이터를 3.55초 만에 삭제했다.
+
+### 거절된 요청만 재전송
+
+부하 도구는 `INGEST_RETRY_WIDTH=2`이면 API 프로세스별로 동시에 2개까지 재전송한다. 503, `SERVICE_UNAVAILABLE`, 같은 요청 추적 ID를 모두 확인한 경우만 해당한다. 타임아웃이나 500은 커밋 여부를 모르므로 재전송하지 않았다. 추적 ID에는 중복 방지 기능이 없다.
+
+| 실험 | 최초 503 요청 | 전체 HTTP 시도 | 최종 접수한 영상 | 경과 시간 |
+|---|---:|---:|---:|---:|
+| 8,192건, 재전송 없음 | 438 / 512 | 512 | 1,184 | 0.39초 |
+| 8,192건, 재전송 사용 | 434 / 512 | 946 | 8,192 | 4.12초 |
+| 320,000건, 재전송 사용 | 200 / 1,256 | 1,462 | 320,000 | 13.55초 |
+
+8,192건 시험은 4개 프로세스 각각 대기 256건, 동시 저장 2개, 진입 기한 2ms로 제한하고 한 요청에 16건을 넣었다. 기본 용량의 320,000건 시험은 8개 프로세스에서 최초 거절된 49,664건을 다시 보내 모두 접수했다. 두 시험 모두 고아 영상·누락·중복 발행은 0건이었다. 320,000건을 처음부터 둘로 나눈 실험은 6.75초에 끝났다.
+
+### 큐와 실행 순서
+
+`PREPROCESS_REQUEST → NORMALIZE_VIDEO → TRANSCRIBE_PART → ASSEMBLE_CHUNKS → ENRICH_CHUNK → EMBED_BATCH`
+
+오디오 조각이 만들어질 때마다 전사를 발행한다. 정규화와 모든 전사가 끝나면 조립을 발행한다. 완성한 청크마다 Vision 작업을 발행하고, 같은 실행·모델·인덱스의 임베딩은 기본 16건씩 묶는다. 남은 청크도 처리하고 각 청크에 대응하는 벡터까지 있어야 완료한다.
+
+소비자는 `pipeline_consumer_slot` 행과 메시지를 `FOR UPDATE SKIP LOCKED`로 확보한다. 소유권 세션이 끊기면 다른 소비자가 기존 메시지를 우선 인계받는다. 일반 메시지는 실행 가능한 시각(`vt`) 순으로 찾는다. 큐마다 직전 시각부터 읽고 후보가 없으면 같은 SQL에서 앞부분을 다시 확인한다. 늦은 커밋이나 잠금 해제로 나타나는 오래된 메시지는 최대 16건 인출 또는 250ms 경과 후 첫 조회부터 다시 우선한다. 동일 시각에 들어온 메시지의 순서는 보장하지 않는다. 결과 커밋 후 중단된 작업은 재전달 시 완료 상태를 확인해 건너뛴다. ACK는 보관과 슬롯 반환을 함께 처리한다.
+
+| 정규화 대기량 | 기존 배정 중앙값 | 하한 적용 후 인출 중앙값 | 포화 시 1,000회 경합, 전 → 후 |
+|---:|---:|---:|---:|
+| 100 | 24.62ms | 3.32ms | 4.731 → 0.071초 |
+| 1,000 | 54.36ms | 3.13ms | 5.919 → 0.065초 |
+| 10,000 | 239.56ms | 3.10ms | 8.905 → 0.084초 |
+| 30,000 | 709.67ms | 3.27ms | 13.484 → 0.112초 |
+| 100,000 | 미측정 | 3.41ms | 변경 후 0.065초 |
+
+각 12회, 전역 상한 1에서 측정했다. 하한 도입 전 100,000건에서는 2.31ms였다. 시점 영향을 줄이기 위해 10만 건을 한 번 넣고 같은 연결에서 두 버전을 번갈아 실행했다. 각 2,048회 중앙값은 3.03 → 3.05ms, p95는 3.71 → 3.78ms였다. 상한이 찼을 때 추가 배정은 0건이었다. 30,000건을 넣고 11건을 ACK한 시점에 기존 큐는 1건, 새 큐는 29,989건을 담고 있었다.
+
+- 200건씩 ORM으로 저장할 때는 10,000건 중 5,400건만 받았다. 배열 INSERT와 대기열을 적용하고 단건 ASGI의 불필요한 스레드 전환을 줄였다. 추적 미들웨어도 ASGI로 바꿨다. 프로세스 4개, 10,000건에서 초당 604 → 846 → 1,845건으로 늘었다.
+- 빈 큐에서 만든 계획으로 100,000건을 읽고 정렬해 인출에 60.42ms가 걸렸다. 실행마다 계획을 만들면 4.96ms였고 전용 큐 세션에서 인덱스를 우선해도 간혹 45.84ms가 걸렸다. 같은 시각의 후보 100,000건 중 한 건을 찾는 SQL만 분리해 비교했다. `ORDER BY msg_id` 51.30ms, `ORDER BY vt, msg_id` 43.37ms, `ORDER BY vt` 0.023ms였다. 마지막 방식으로 기존 가시성 인덱스를 사용했다.
+- 중단된 워커의 메시지 행이 잠겨 있으면 여유 슬롯이 있어도 인계가 3초 넘게 멈췄다. 인계 대상에도 `SKIP LOCKED`를 적용했다. 별도 세션이 큐 행 하나를 잠근 채로 4,096건을 처리한 경우, 슬롯의 메시지 번호 인덱스를 제외해 다음 한 건 인출의 공유 버퍼 접근이 8,568~8,660회에서 341회로 줄었다. 중복 점유는 큐 행 잠금과 소유권 검사로 방지한다. 슬롯 테이블에 직접 쓰면 이 검사를 우회하게 된다.
+- 가시성 시각을 1μs씩 다르게 둔 4,096건을 순차 인출하고 ACK했다. 다른 세션이 마지막 행을 계속 잠근 동안 정규화 큐 힙 버퍼 적중은 500,402~501,066 → 98,436~98,442회, 마지막 1,024건의 왕복 중앙값은 7.19~8.25 → 6.60~6.81ms였다. 한 번에 들어온 메시지의 시각이 모두 같으면 하한을 이동해도 건너뛸 범위가 없다.
+
+빈 큐 또는 예약 메시지만 있는 큐에서는 슬롯을 잠그지 않도록 바꿨다. 워커 8개가 빈 큐를 3,840회 확인할 때 DB 전체 WAL 위치 증분은 177,528~180,304 → 0~56바이트, p95는 7.85~8.00 → 3.25~3.58ms였다. 단일 SQL의 WAL 기록은 변경 전후 모두 0개로 집계됐다.
+
+## 장애 주입과 전체 완료
+
+다른 PID가 같은 큐와 메시지 번호를 다시 실행하거나 완료 상태를 확인하기까지의 시간을 신호 전송 시점부터 쟀다. 강제 종료는 SIGKILL, 종료 요청은 SIGTERM을 사용했다.
+
+| 접수 방식 | 영상 수 | 접수 시간 | 워커 기동부터 마지막 ACK 확인까지 | 초당 완료 |
+|---|---:|---:|---:|---:|
+| 단건 ASGI, API 4개 | 20,000 | 28.81초 | 1,550.24초 | 12.90 |
+| 단건 TCP, API 4개 | 10,000 | 45.22초 | 505.90초 | 19.77 |
+| 8건씩 TCP, API 4개 | 16,384 | 4.38초 | 404.63초 | 40.49 |
+| 단건 TCP, API 16개, 행 잠금 추가 | 32,768 | 6.85초 | 992.55초 | 33.01 |
+| 같은 부하, 슬롯 인덱스 변경 후 | 32,768 | 25.03초 | 1,959.24초 | 16.72 |
+| 16건씩 TCP, API 4개, 503 재전송 | 8,192 | 4.13초 | 353.80초 | 23.15 |
+| 단건 TCP, API 2개, 워커 증설·교체 | 2,048 | 4.73초 | 90.18초 | 22.71 |
+
+마지막 행은 워커를 6개에서 8개로 늘리면서 4회 종료·교체했다. 나머지 실험은 8개 중 4개를 종료했다. **모두 `READY`에 도달했고 영상별 누락·중복 반영·미완료·데드락·활성 큐 잔량은 0건이었다.** 부하 단위와 워커 역할, 단계 상한이 달라 위 표로 처리 방식의 우열을 비교할 수 없다. 20,000건 시험의 일부 구간은 별도 테스트 DB의 회귀 테스트와 겹쳤다.
+
+32,768건 시험은 전처리·정규화 3개, 전사·조립 3개, Vision·임베딩 2개로 워커를 나눴다. 첫 시험에서 실제 동시 HTTP 요청은 최대 12,288개였다. 접수 시작 4.32초 뒤 첫 워커를 종료했다.
+
+| 종료한 단계 | 신호 | 첫 시험 | 재시험 | 결과 |
+|---|---|---:|---:|---|
+| STT 호출 중 | SIGKILL | 399.32ms | 826.20ms | 중단한 호출 재실행 |
+| Vision 호출 중 | SIGTERM | 143.83ms | 324.33ms | 중단한 호출 재실행 |
+| 정규화 커밋 후 ACK 전 | SIGKILL | 88.02ms | 96.72ms | 완료 판정 후 생략 |
+| 조립 커밋 후 ACK 전 | SIGTERM | 45.19ms | 96.81ms | 완료 판정 후 생략 |
+
+- 후반 두 장애를 주입할 때 작업이 남아 있도록 첫 시험에서 정규화 메시지 16개씩을 각각 131.12초와 297.39초 동안 잠갔다. 잠금 중 다른 32,736건이 정규화를 끝냈고 해제 후 32건 모두 원래 ID로 보관됐다. 인계 시간은 잠금을 풀고 워커를 종료한 시점부터 측정했다.
+- 첫 시험에서 STT·Vision·임베딩의 최대 동시 호출은 8 / 8 / 6개로 전역 상한 12 / 8 / 6개 이내였다. 모의 호출은 각각 1 / 1 / 2회 반복됐다. 워커 DB 연결은 최대 28개, API 최대 32개, 관측용을 포함한 합계 최대 62개였다. 최소 여유 메모리는 3,214MiB였다. 6단계 보관 메시지 196,608개를 대조했다.
+- 16,384건 시험에서는 정규화·전사·조립·Vision 커밋 직후 종료한 네 메시지를 275.33 / 63.97 / 33.66 / 174.73ms 뒤에 모두 건너뛰었다. 다른 모의 Vision 호출은 1회 반복됐다. 10,000건과 20,000건에서는 임베딩 커밋 후 중단된 작업도 각각 51.76ms와 35.34ms 만에 완료 상태를 확인했다.
+- 재시험에서는 최대 10,709개 HTTP 요청이 겹쳤다. 접수 중 13.39초에 처음 워커를 종료했고 정규화 행 두 그룹은 445.02초, 751.17초 동안 잠갔다. 잠근 32건도 해제 후 원래 ID로 각각 한 번 보관됐다. 6단계 보관 메시지 196,608개가 다시 일치했다. 모의 호출은 각각 1회씩 반복됐고 동시 호출·DB 연결 최댓값은 같았다. 최소 여유 메모리는 2,544MiB였다.
+- 두 번째 시험의 전체 소요 시간은 1.97배였다. 장기 잠금 중 정규화 큐의 첫 후보를 찾을 때 버퍼 접근 10,990회를 관찰했다. 잠금 해제 전후 약 25초씩을 비교하면 정규화 힙 접근이 6,578,631회에서 3,243회로 줄었다. 두 구간의 큐 상태와 워커 수도 달랐다. 접수 시간 차이도 특정 변경의 영향으로 단정하기 어렵다.
+
+8,192건 시험에서는 최초 503 응답 435개에 포함된 영상 6,960건을 다시 보냈다. 947회 HTTP 호출 중 첫 워커를 접수 시작 0.67초 뒤 종료했다. STT·Vision 호출 중 인계는 86.11 / 121.60ms, Vision·임베딩 커밋 후 인계는 107.82 / 98.52ms였다. 모의 STT와 Vision은 각 1회 다시 호출됐다. 결과 중복은 없었고 보관 메시지 49,152개가 일치했다.
+
+### 증설 도중 워커가 종료되면
+
+2,048건 시험에서 692건 완료 후 워커를 6개에서 8개로 늘렸다. 실험 도구가 종료된 워커와 같은 역할의 새 프로세스를 시작했다. 신호 전송부터 **기존 워커가 해당 메시지를 이어받기까지 117.76~194.59ms**, 새 프로세스가 첫 작업을 맡기까지 1.45~3.27초였다. 중단 작업은 대체 프로세스의 기동을 기다리지 않았다.
+
+| 장애 지점 | 신호 | 중단 메시지 인계 | 대체 워커의 첫 작업 |
+|---|---|---:|---:|
+| STT 호출 중 | SIGKILL | 117.76ms | 1.45초 |
+| Vision 호출 중 | SIGTERM | 119.92ms | 3.27초 |
+| Vision 커밋 후 | SIGKILL | 123.67ms | 2.41초 |
+| 임베딩 커밋 후 | SIGTERM | 194.59ms | 3.25초 |
+
+보관 메시지 12,288개가 일치했다. STT·Vision·임베딩의 최대 동시 호출은 9 / 8 / 6개로 설정한 12 / 8 / 6개 이내였다. 모의 호출은 2 / 6 / 1회 반복됐다. API와 워커 DB 연결은 최대 4개·32개였다. `replace-final-2048.log`에서 각 시각과 PID를 확인할 수 있다.
+
+## 워커 수와 실제 CPU 사용량
+
+짧은 모의 영상 240건을 먼저 넣고 워커당 큐별 동시 실행 1개로 고정했다. 워커 기동부터 마지막 ACK까지 초당 완료 건수다. 매회 240건이 모두 완료됐다.
+
+| 워커 수 | 워커 DB 연결 최대 | 첫 측정 | 역순 측정 | 가시성 순서 적용 후 |
+|---:|---:|---:|---:|---:|
+| 1 | 4 | 5.12 | 5.56 | 11.13 |
+| 2 | 8 | 14.29 | 9.21 | 16.18 |
+| 4 | 16 | 33.35 | 10.68 | 31.93 |
+| 8 | 32 | 38.07 | 12.60 | 38.04 |
+
+가시성 순서 적용 후 8개 워커가 1개보다 3.42배 빨랐다. 반복 편차가 컸다. 작은 부하에서는 성능이 떨어지기도 했다. 워커 3개와 기본 상한으로 100건을 처리하니 13.72 → 15.17초로 늘었다. 영상별 묶음으로 분리하면서 임베딩 호출이 34 → 100회로 늘고 조립 큐가 생겼다. 관측용을 포함한 DB 연결은 최대 67 → 14개로 줄었다.
+
+- 전사 26편을 두 번씩 복제하고 새 ID 52개로 재생했다. 워커 8개 중 2개를 종료하자 STT와 Vision을 90.04ms와 70.01ms 뒤에 이어받았다. 104.70초에 52건을 완료했다. 오디오 256조각, 전사 구간 12,602개, 청크·에셋·벡터 각 528개였다. 같은 원본의 두 영상이 26쌍 모두 일치했고 보관 메시지 998건을 검증했다.
+- 1초짜리 720p 합성 영상 24건, 정규화 상한 3개에서 실제 FFmpeg로 길이 확인·오디오 분리·프레임 추출을 수행했다. 모의 처리 대비 경과 시간이 5.74 → 9.05초, 자식 프로세스 누적 CPU 시간이 14.41 → 36.49초로 늘었다.
+- 모의 3,072건 중 1,026건이 완료됐을 때 Vision·임베딩 워커를 1개에서 3개로 늘렸다. 전체 워커 6개 고정 시 109.47초였던 완료 시간이 77.11초로 줄었다. 증설 후 다음 1,027건을 완료하는 동안 Vision 큐는 1,378 → 494건, 임베딩 큐는 42 → 525건으로 변했다.
+- 실제 FFmpeg로 1초짜리 720p 영상 72건을 처리했다. 나머지 4개 워커를 고정하고 정규화 전용 워커만 1 → 2 → 4개로 늘리자 21.22 → 12.31 → 8.15초가 걸렸다. 역순 측정도 8.36 → 12.48 → 21.48초였다. 정규화 커밋 직후 SIGKILL, 전사 중 SIGTERM을 보낸 시험도 각각 33.81ms, 38.16ms에 인계해 9.18초에 모두 완료했다.
+
+`report-audit.log`에서 접수 결과 20개와 전체 처리 결과 21개를 재검증했다. 접수는 성공 영상과 DB·큐 수, 명시적 거절을 확인했다. 전체 처리는 완료·누락·중복·데드락·큐 잔량을 확인했다.
+
+마지막 코드 변경 후 **API 232건과 워커 359건, 전체 591건이 통과했다.** `core-final-suite.log`와 `worker-final-suite.log`에서 확인할 수 있다. 변경된 Python 파일 92개 컴파일과 재현 명령의 Bash 문법 검사도 통과했다.
+
+검증 후 `app`의 영상·처리 결과·활성 큐·보관함·슬롯을 비웠다. 스키마 버전과 8개 큐의 정의는 남겼다. 테스트 DB에는 데이터가 없었다. `release-db-check.log`, `final-nonempty-relations.log`, `final-cleanup.log`에서 확인할 수 있다. 실험용 미디어와 임시 파일을 삭제하고 `biblio-pipe-db`를 중지했다.
+
+## 운영 전제
+
+- 워커의 `WORKER_OWNER_DATABASE_URL`은 소유권 확인용, 워커의 `DATABASE_URL`은 데이터 처리용, API의 `DATABASE_URL`은 등록용이다. 같은 PostgreSQL DB를 가리키는 전용 일반 계정에 각각 `CONNECTION LIMIT 8`, `24`, `32`를 지정해야 접속 단계부터 위 상한을 적용할 수 있다. 이 예시는 `max_connections=100`, 워커당 ORM 풀 3개, 워커 8개 기준이다. 세션 잠금을 유지해야 하므로 트랜잭션별로 서버 연결이 바뀌는 풀은 사용할 수 없다.
+- Compose에서 `CORE_API_DATABASE_URL`과 `PIPELINE_DATABASE_URL`로 서비스별 접속 주소를 지정하고 워커에 `WORKER_OWNER_DATABASE_URL`을 전달한다. `WORKER_QUEUES='["TRANSCRIBE_PART","ASSEMBLE_CHUNKS"]'`처럼 역할을 나누면 삭제 큐 `DELETE_REQUEST`와 `PROJECT_DELETE_REQUEST`도 담당 워커를 지정해야 한다. 기본 설정은 같은 로그인 계정을 공유한다. 이때 앱의 승인 상한은 적용되지만 로그인 단계의 분리 효과는 없다.
+- 이관 계정으로 먼저 PGMQ 큐를 만들고 일반 계정에 역할별 테이블·시퀀스·함수 권한을 부여한다. `tools/scale_out/safety.py`의 부하용 계정은 실험에 쓰인 경로만 허용한다. 운영 시 프로젝트·삭제 등 다른 기능에 필요한 권한을 추가해야 한다.
+
+## 재현 조건
+
+PostgreSQL 16.15, pgvector 0.8.6, PGMQ가 설치된 전용 `biblio-pipe-db`를 사용했다. `app` DB에 기존 영상과 처리 중인 작업이 없어야 한다. `0017` 적용 전에 기존 워커가 모든 작업을 끝내도록 하고 정지한다. `0019`까지 적용하며 인덱스를 만드는 동안 쓰기가 대기할 수 있다. 새 방식과 옛 방식을 동시 실행하지 않는다. 이전에 메시지를 잃은 `UPLOADED`와 `DELETING` 행은 전환 전에 따로 확인한다. 큐 테이블에 `last_read_at`이 있고 `pgmq.send_batch`를 지원해야 한다.
+
+시험 도구는 `app`과 해당 실험 폴더만 사용한다. 단독 접수 검증에서는 중복된 응답 ID와 추적 ID를 먼저 거르고, 같은 DB 스냅샷을 4,096행씩 읽어 영상·메시지·응답을 대조한다. 재생하려면 기존 `stt-replay-index.json`과 128개 전사 자료가 필요하다. `SCALE_ROLE_LIMITS=1`은 이 전용 DB에서 실험마다 임시 계정을 만들고 종료 시 삭제한다. 테스트는 내용을 초기화해도 되는 별도 `biblio_pipeline_test`에서 두 서비스를 순차 실행한다.
+
+<details>
+<summary>실험과 회귀 테스트 재현 명령</summary>
+
+```bash
+# 저장소 루트에서 시작한다. 실험마다 새 이름을 사용한다.
+set -eu
+timeout 30 docker start biblio-pipe-db
+export OUT="$PWD/artifacts/load-tests/2026-12-pipeline-scale-out"
+mkdir -p "$OUT"
+export TMPDIR="$OUT" PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+export GOOGLE_APPLICATION_CREDENTIALS=/nonexistent CLOUDSDK_CONFIG=/nonexistent
+export DATABASE_URL=postgresql+asyncpg://postgres:bench@127.0.0.1:55800/app
+export TEST_DATABASE_URL=postgresql+asyncpg://postgres:bench@127.0.0.1:55800/biblio_pipeline_test
+timeout 30 bash -c 'until pg_isready -h 127.0.0.1 -p 55800 -U postgres -d app; do sleep 1; done'
+stamp=$(date -u +%Y%m%d%H%M%S)
+cd services/core-api
+timeout 90 .venv/bin/alembic upgrade head
+(
+  unset DATABASE_URL AUDIO_PART_DURATION_SEC AUDIO_PART_OVERLAP_SEC
+  export CORE_TEST_POSTGRES_URL="$TEST_DATABASE_URL" PGMQ_TEST_DATABASE_URL="$TEST_DATABASE_URL"
+  export DOCKER_HOST=unix:///nonexistent
+  timeout -k 8 660 .venv/bin/python -m pytest -p no:cacheprovider -q
+  cd ../pipeline-worker
+  PIPELINE_TEST_POSTGRES_URL="$TEST_DATABASE_URL" timeout -k 7 600 .venv/bin/python -m pytest -p no:cacheprovider -q
+)
+
+export AUDIO_PART_DURATION_SEC=300 AUDIO_PART_OVERLAP_SEC=5 SCALE_ROLE_LIMITS=1
+measure_ingress() {
+  PYTHONPATH=. timeout -k 15 900 .venv/bin/python -u ../pipeline-worker/tools/scale_out/ingress.py "$@"
+}
+INGEST_MODE=batch INGEST_CLIENTS=1 measure_ingress 100 1000 3000 10000 30000 50000
+INGEST_MODE=http INGEST_HTTP_CLIENT=stream INGEST_SOCKETS=32 INGEST_CLIENTS=16 measure_ingress 64000
+INGEST_MODE=http-batch INGEST_SOCKETS=32 INGEST_CLIENTS=8 measure_ingress 256000 512000
+INGEST_MODE=http-batch INGEST_HTTP_CLIENT=stream INGEST_TRACK_ACTIVE=1 INGEST_GROUP_SIZE=256 \
+  INGEST_SOCKETS=32 INGEST_CLIENTS=8 measure_ingress 1048576 > "$OUT/million-$stamp.log" 2>&1
+for waves in 1 2; do
+  INGEST_MODE=http-batch INGEST_HTTP_CLIENT=stream INGEST_SOCKETS=160 INGEST_CLIENTS=8 INGEST_WAVES=$waves measure_ingress 320000
+done
+INGEST_MODE=http-batch INGEST_TRACK_ACTIVE=1 INGEST_HTTP_CLIENT=stream INGEST_SOCKETS=160 INGEST_CLIENTS=8 \
+  INGEST_RETRY_WIDTH=2 measure_ingress 320000
+limited_batch() {
+  EXTERNAL_INGEST_QUEUE_CAPACITY=256 EXTERNAL_INGEST_BATCH_MAX_SIZE=128 EXTERNAL_INGEST_ENQUEUE_TIMEOUT_MS=2 \
+    INGEST_MODE=http-batch INGEST_TRACK_ACTIVE=1 INGEST_HTTP_CLIENT=stream INGEST_SOCKETS=128 \
+    INGEST_CLIENTS=4 INGEST_GROUP_SIZE=16 "$@"
+}
+for width in 0 2; do
+  INGEST_RETRY_WIDTH=$width limited_batch measure_ingress 8192
+done
+for loop in uvloop asyncio; do
+  INGEST_MODE=http INGEST_HTTP_CLIENT=stream INGEST_SOCKETS=256 INGEST_CLIENTS=16 INGEST_LOOP=$loop measure_ingress 64000 128000
+done
+for sockets in 256 768 1024; do
+  INGEST_TRACK_ACTIVE=1 INGEST_MODE=http INGEST_HTTP_CLIENT=stream INGEST_SOCKETS=$sockets INGEST_CLIENTS=16 measure_ingress 64000
+done
+for flushes in 4 2; do
+  EXTERNAL_INGEST_MAX_CONCURRENT_FLUSHES=$flushes INGEST_MODE=asgi-batch INGEST_CLIENTS=12 measure_ingress 98304
+  EXTERNAL_INGEST_MAX_CONCURRENT_FLUSHES=$flushes INGEST_MODE=asgi-batch INGEST_CLIENTS=8 measure_ingress 256000 320000
+done
+
+cd ../pipeline-worker
+SLOTS_PLAN="r$stamp" SLOTS_PARALLEL=64 timeout -k 15 180 .venv/bin/python -m tools.scale_out.slots
+timeout -k 8 150 .venv/bin/python -m tools.scale_out.planner
+timeout -k 8 120 .venv/bin/python -u -m tools.scale_out.polling
+timeout -k 10 570 .venv/bin/python -u -m tools.scale_out.churn
+timeout -k 10 570 .venv/bin/python -u -m tools.scale_out.churn --distinct
+measure_burst() {
+  timeout -k 15 4890 .venv/bin/python -u -m tools.scale_out.burst "$@" --timeout 4800
+}
+scaling='{"preprocess_concurrency":12,"normalization_concurrency":12,"stt_part_concurrency":12,"assembly_concurrency":8,"enrichment_concurrency":8,"embedding_concurrency":6,"worker_local_concurrency":1}'
+for workers in 8 4 2 1; do
+  measure_burst "scale-$stamp-$workers" 240 "$workers" --config "$scaling"
+done
+role_cfg='{"preprocess_concurrency":12,"normalization_concurrency":12,"stt_part_concurrency":12,"assembly_concurrency":8,"enrichment_concurrency":8,"embedding_concurrency":6,"worker_local_concurrency":4}'
+INGEST_TRACK_ACTIVE=1 INGEST_MODE=http INGEST_HTTP_CLIENT=stream INGEST_SOCKETS=16 \
+  measure_burst "replace-$stamp" 2048 8 --start-workers 6 --live --api 2 --require-live-kill \
+  --kills 4 --replace-killed --targets stt vision after-ENRICH_CHUNK after-EMBED_BATCH \
+  --roles PREPROCESS_REQUEST+NORMALIZE_VIDEO TRANSCRIBE_PART+ASSEMBLE_CHUNKS ENRICH_CHUNK+EMBED_BATCH \
+  --config "$role_cfg" > "$OUT/replace-$stamp.log" 2>&1
+measure_burst "roles-$stamp" 180 8 --kills 2 --targets stt vision \
+  --roles PREPROCESS_REQUEST+NORMALIZE_VIDEO TRANSCRIBE_PART+ASSEMBLE_CHUNKS ENRICH_CHUNK+EMBED_BATCH \
+  --config "$role_cfg"
+INGEST_MODE=http-batch INGEST_HTTP_CLIENT=stream INGEST_SOCKETS=16 INGEST_WAVES=8 INGEST_GROUP_SIZE=8 \
+  measure_burst "bulk-$stamp" 16384 8 --live --api 4 --require-live-kill --kills 4 \
+  --targets after-NORMALIZE_VIDEO after-TRANSCRIBE_PART after-ASSEMBLE_CHUNKS after-ENRICH_CHUNK \
+  --roles PREPROCESS_REQUEST+NORMALIZE_VIDEO TRANSCRIBE_PART+ASSEMBLE_CHUNKS ENRICH_CHUNK+EMBED_BATCH \
+  --config "$role_cfg"
+timeout -k 12 4860 .venv/bin/python -u -m tools.scale_out.lock_probe "wide-$stamp" > "$OUT/lock-$stamp.log" 2>&1 &
+probe=$!
+INGEST_TRACK_ACTIVE=1 INGEST_MODE=http INGEST_HTTP_CLIENT=stream INGEST_SOCKETS=768 \
+  measure_burst "wide-$stamp" 32768 8 --live --api 16 --require-live-kill --kills 4 \
+  --targets stt vision after-NORMALIZE_VIDEO after-ASSEMBLE_CHUNKS \
+  --roles PREPROCESS_REQUEST+NORMALIZE_VIDEO TRANSCRIBE_PART+ASSEMBLE_CHUNKS ENRICH_CHUNK+EMBED_BATCH \
+  --config "$role_cfg" > "$OUT/wide-$stamp.log" 2>&1 || {
+    kill "$probe" 2>/dev/null || true
+    wait "$probe" || true
+    exit 1
+  }
+wait "$probe"
+timeout -k 6 120 .venv/bin/python -m tools.scale_out.timing "wide-$stamp"
+measure_burst "replay-$stamp" 26 4 --scenario replay --kills 2 --targets stt vision
+measure_burst "double-replay-$stamp" 52 8 --scenario replay --kills 2 --targets stt vision \
+  --config '{"normalization_concurrency":3,"stt_part_concurrency":12,"assembly_concurrency":6,"enrichment_concurrency":8,"embedding_concurrency":4,"worker_local_concurrency":3}'
+for mode in short ffmpeg; do
+  measure_burst "$mode-$stamp" 24 3 --scenario "$mode" --config '{"normalization_concurrency":3}'
+done
+front=PREPROCESS_REQUEST+TRANSCRIBE_PART+ASSEMBLE_CHUNKS
+back=ENRICH_CHUNK+EMBED_BATCH
+cpu_roles=("$front" "$front" "$back" "$back" NORMALIZE_VIDEO NORMALIZE_VIDEO NORMALIZE_VIDEO NORMALIZE_VIDEO)
+cpu_cfg='{"normalization_concurrency":4,"worker_local_concurrency":1}'
+for trial in first-1 first-2 first-4 repeat-4 repeat-2 repeat-1; do
+  total=$((4 + ${trial##*-}))
+  measure_burst "cpu-$stamp-$trial" 72 "$total" --scenario ffmpeg --roles "${cpu_roles[@]:0:$total}" --config "$cpu_cfg"
+done
+measure_burst "cpu-kill-$stamp" 72 8 --scenario ffmpeg --roles "${cpu_roles[@]}" --config "$cpu_cfg" \
+  --kills 2 --targets after-NORMALIZE_VIDEO stt
+source_role=PREPROCESS_REQUEST+NORMALIZE_VIDEO
+speech=TRANSCRIBE_PART+ASSEMBLE_CHUNKS
+grow_roles=("$source_role" "$source_role" "$source_role" "$speech" "$speech" "$back" "$back" "$back")
+growth_cfg='{"preprocess_concurrency":12,"normalization_concurrency":12,"stt_part_concurrency":12,"assembly_concurrency":8,"enrichment_concurrency":8,"embedding_concurrency":6,"worker_local_concurrency":3}'
+for target in 8 6; do
+  measure_burst "grow-$stamp-$target" 3072 "$target" --start-workers 6 \
+    --roles "${grow_roles[@]:0:$target}" --config "$growth_cfg"
+done
+cfg='{"preprocess_concurrency":8,"normalization_concurrency":6,"stt_part_concurrency":8,"assembly_concurrency":6,"enrichment_concurrency":8,"embedding_concurrency":8,"worker_local_concurrency":4,"poll_interval_sec":0.1}'
+INGEST_RETRY_WIDTH=2 limited_batch measure_burst "retry-$stamp" 8192 8 --live --api 4 \
+  --require-live-kill --kills 4 --targets stt vision after-ENRICH_CHUNK after-EMBED_BATCH --config "$cfg"
+INGEST_MODE=http INGEST_SOCKETS=16 measure_burst "tcp-$stamp" 10000 8 --live --api 4 \
+  --require-live-kill --kills 4 --targets stt vision after-EMBED_BATCH embed --config "$cfg"
+SCALE_ROLE_LIMITS=0 EXTERNAL_INGEST_MAX_CONCURRENT_FLUSHES=4 INGEST_WAVES=2 INGEST_MODE=asgi \
+  measure_burst "asgi-$stamp" 20000 8 --live --api 4 --require-live-kill --kills 4 \
+  --targets stt vision after-EMBED_BATCH embed --config "$cfg"
+timeout 35 docker stop biblio-pipe-db
+```
+
+</details>
+
+가시성 하한과 포화 실험은 `seek-{before,after}.log`, `polling-{before,after}.log`, `claim-compare.log`와 `slots-seek.log`를 참조한다. 재전송은 `limited-503-*.log`, `retry-320000.log`, `retry-live-8192.log`에 있다. 장애와 증설은 `live-tcp-32768.log`, `lock-probe-32768.log`, `hot-tcp-32768.log`, `lock-probe-hot.log`, `grow-6-*.log`, `cpu-role-*.log`, `cpu-kill.log`를 참조한다.
+
+원본 로그는 `artifacts/load-tests/2026-12-pipeline-scale-out/`에 있다. 변경 전은 `ingress-before.log`, `scheduler-before.log`, `before-kill.log`를 참조한다. 과거 측정용 `baseline.py`와 `INGEST_MODE=legacy`는 기존 코드와 스키마에서만 실행한다. 변경 후는 `release-*.log`, `live-bulk-16384.log`, `visibility-plans.log`, `verified-*.log`, `replay-verified.log`, `stream-*.log`, `httpx-*.log`, `role-*.log`, `live-tcp-10000.log`, `asgi-*.log`, `slots-*.log`, `slots-*.plan`, `end-10000.log`, `live-commit.log`와 각 실험의 `events.jsonl`을 참조한다.
+
+인메모리 브로커에는 DB와의 원자적 발행 보장이 없다. 외부 유료 API 호출은 0회, 비용은 0원이다. 자격증명을 차단하고 재생 자료와 모의 어댑터를 사용했다. DB 세션이 살아 있는 채로 프로세스가 멈추면 별도 감시가 필요하다. 외부 사업자가 이미 접수한 호출은 장애 시 다시 제출될 수 있다. 저장 결과의 중복 검증 범위는 새 영상 ID별 DB 반영까지다.
