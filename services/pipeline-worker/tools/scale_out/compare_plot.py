@@ -42,7 +42,7 @@ def draw(axes, rows, limit):
     for i, ax in enumerate(axes):
         ax.grid(axis="y", color="#DBE5ED", lw=.65)
         ax.tick_params(length=0, pad=4, labelleft=True)
-        ax.yaxis.set_major_locator(MaxNLocator(3, min_n_ticks=2))
+        ax.yaxis.set_major_locator(MaxNLocator(3, integer=i in (0, 1, 5), min_n_ticks=2))
         if limit:
             ax.axvspan(0, STARTUP, color="#EEEFF3", lw=0)
             ax.axvspan(limit, max(len(rows), limit), color="#FCEBDF", lw=0)

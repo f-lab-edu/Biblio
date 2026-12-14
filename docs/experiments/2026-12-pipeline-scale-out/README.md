@@ -400,6 +400,8 @@ timeout 35 docker stop biblio-pipe-db
 
 옛 워커는 SIGKILL 때 가시성 제한 12초가 지나야 다른 소비자가 같은 메시지를 읽었다. SIGTERM 때는 원래 프로세스가 실행 중이던 작업을 마쳤다. 장애 지점을 고정하려고 모의 호출에 넣은 3초 대기도 이 종료 시간에 들어간다. 변경 후에는 진행 중인 작업이 취소되고 다른 워커가 슬롯을 인계했다. SIGTERM 3회 동안 다른 STT 요청도 1회 반복됐다. 외부 요청 반복과 DB 결과 중복을 구분했다. 근거는 `comparison/{kill,term}-{before,after}-{1,2,3}/`의 `events.jsonl`, `result.json`, `exit.json`이다.
 
+SIGKILL 3회 동안 양쪽에서 각각 STT 모의 호출 3건과 전처리 작업 1건을 다시 시작했다. SIGTERM 때는 변경 후에만 Vision 4건·STT 1건과 조립 1건을 다시 시작했다. 이 값은 같은 작업 키의 시작 기록을 센 결과다. DB의 시도 횟수만 봐서는 종료에 따른 재호출이 드러나지 않았다.
+
 #### 실패한 요청과 중단된 단계
 
 | 3회 중앙값 [최소~최대] | 전 | 후 |
@@ -434,6 +436,8 @@ timeout 35 docker stop biblio-pipe-db
 
 비용은 별도 사전 배정 9,981원 중 3,966.10원을 전송 전에 예약했다. 워밍업 포함 STT 30회 420초와 Gemini 30회 입력 35,580·출력 2,172토큰에 사전 단가를 적용하면 281.83원이다. GCS 22회와 내부 읽기·저장·전송 여유분까지 약 353.40원이다. 확정 청구액은 환율·세금에 따라 달라질 수 있다. 직전 실험 비용은 제외했다. 근거는 `comparison/real-{before,after}-{1,2,3}/`, `real-tests.json`, `gpu-inference.jsonl`, `gpu-server*.log`, `budget.jsonl`, `calibration.log`와 `gcs.log`다.
 
+비용은 [Speech-to-Text V2](https://cloud.google.com/speech-to-text/pricing) 분당 $0.016, [Gemini 3.5 Flash-Lite](https://cloud.google.com/model-garden/pricing) 100만 토큰 기준 입력 $0.30·출력 $2.50, [Cloud Storage](https://cloud.google.com/storage/pricing)의 연산·전송·저장 여유분에 달러당 2,200원(세금 여유 포함)을 적용했다. 호출 82건을 전송 전 원장과 응답별 사용량으로 대조한 표는 `comparison/charges.csv`에 있다. 1초 간격으로 기록한 GPU 사용률의 실행별 최댓값은 전 50 [47~92]%, 후 15 [0~49]%, 메모리 최대는 양쪽 1,210 [1,210~1,210]MiB였다. 짧은 추론이 표본 사이에 끝날 수 있어 GPU 사용률 차이는 확인할 수 없다.
+
 ![실제 호출의 첫 전후 비교](images/paired-real.png)
 
 원본은 `artifacts/load-tests/2026-12-pipeline-scale-out/comparison/real-{before,after}-1/`의 `samples.jsonl`, `docker.jsonl`, `gpu.jsonl`, `timeline.csv`다. 대기는 각 단계에서 기다리는 작업의 합이다. 점유율은 변경 전 실행 중인 작업 수, 변경 후 사용 중인 슬롯 수를 상한으로 나눴다.
@@ -448,6 +452,7 @@ timeout 35 docker stop biblio-pipe-db
 | real | 3 / 3 | 12/12편, 0.141 [0.137~0.150] / 21.23 [21.18~23.01] / 27.56 [26.16~28.03] / 28.17 [26.63~28.89] | 12/12편, 0.126 [0.124~0.183] / 20.57 [19.91~21.30] / 30.23 [21.62~30.67] / 31.45 [21.85~31.86] | 0 / 0 / 0 / 0 |
 | mock4 | 3 / 3 | 12/12편, 0.132 [0.128~0.147] / 20.55 [20.48~21.80] / 29.13 [26.68~29.81] / 30.14 [27.15~30.94] | 12/12편, 0.134 [0.129~0.148] / 20.39 [19.59~21.33] / 28.55 [26.36~29.52] / 29.57 [26.87~30.63] | 0 / 0 / 0 / 0 |
 | burst16 | 3 / 3 | 48/48편, 0.196 [0.194~0.204] / 46.46 [45.25~47.81] / 75.09 [71.80~76.36] / 80.47 [77.20~81.26] | 48/48편, 0.197 [0.196~0.206] / 45.88 [44.42~47.23] / 74.28 [71.41~75.57] / 79.82 [76.50~80.33] | 0 / 0 / 0 / 0 |
+| burst64 | 3 / 3 | 192/192편, 0.229 [0.224~0.229] / 146.60 [145.71~147.82] / 266.33 [264.88~266.88] / 277.96 [274.00~279.41] | 192/192편, 0.228 [0.226~0.229] / 146.27 [145.54~146.29] / 265.92 [263.27~266.19] / 276.63 [273.46~279.01] | 0 / 0 / 0 / 0 |
 <!-- /paired-rows -->
 
 ### 실측 지연 재생
@@ -472,3 +477,48 @@ timeout 35 docker stop biblio-pipe-db
 각 버전에서 48/48편을 완료했다. 처리량과 p50·p95·p99는 모두 반복 범위가 겹쳐 **차이를 확인할 수 없음**으로 판단했다. 전체 지연은 U=1,190, p=0.783, 중앙값 비율 0.988이었다. DB 연결 최대는 전 67 [67~68]개, 후 18 [18~19]개였다. 워밍업은 전 20.50 [20.41~21.05]초, 후 19.87 [19.47~19.98]초였다.
 
 한 단계라도 대기가 있는데 해당 단계의 여유가 있는 구간은 전 6 [5~11]초, 후 2 [1~4]초였다. 전체 대비 7.59 [6.02~13.41]%와 2.56 [1.22~4.88]%다. STT만 보면 전 1 [0~1]초, 후 0 [0~1]초였다. 원본은 `comparison/burst16-{before,after}-{1,2,3}/`, `burst16-tests.json`, `burst16-checked.csv`, `burst16-{1,2,3}.png`다.
+
+<!-- reproduce -->
+### 전후 비교 재현
+
+<details>
+<summary>격리된 DB 준비와 지연 재생 명령</summary>
+
+전용 호스트에서만 사용한다. `services/core-api/.venv`와 `services/pipeline-worker/.venv`가 필요하다. 워커의 Poetry `bench` 그룹에 psutil 7.2.2, SciPy 1.16.3, matplotlib 3.10.9, hdrhistogram 0.10.8을 넣었다. 백분위는 NumPy 2.4.4로 계산했다. k6 2.4.0과 py-spy 0.4.4는 CLI로 설치했다. 그래프의 한글은 Noto Sans CJK 글꼴을 사용했다.
+
+1. `biblio-pipe-db`에서만 각 DB의 사용자 데이터와 큐·보관함이 비었는지 확인한다. `app`에는 0019를 적용한다. 과거 소스는 빈 `$OUT/baseline-src`에 `git archive dda96d8 | tar -x -C "$OUT/baseline-src"`로 푼다. 기존 폴더에 덮어쓰지 않는다.
+2. 별도 `app_before`를 만들고 컨테이너의 `/docker-entrypoint-initdb.d/{000-vector,001-pgmq}.sql`을 이 DB에 적용한다. 옛 `services/core-api`에서 `DATABASE_URL=postgresql+asyncpg://postgres:bench@127.0.0.1:55800/app_before`와 현재 core-api의 Alembic 실행 파일로 `upgrade 0016_pipeline_failed_stages`까지만 실행한다.
+3. 전용 인스턴스의 `shared_preload_libraries`에 `pg_stat_statements`를 넣어 재시작한 뒤 두 DB에 같은 이름의 확장을 만든다. 이 실험은 양쪽의 빈 테이블을 `VACUUM FULL ANALYZE`로 정리한 뒤 시작했다. 각 회차는 워밍업 뒤 해당 DB의 쿼리 통계만 초기화한다. 종료 시 임시 설정은 원래대로 복원한다.
+4. `comparison/delays.json`은 실제 호출 6회의 `events.jsonl`, `provider.jsonl` 등에서 `python -m tools.scale_out.calibrate`로 만든 로컬 자료다. 원본과 그래프의 전체 묶음은 Git에 포함하지 않았다. 아래 명령은 이 파일을 이용해 외부 요청 없이 동작한다. 같은 시나리오를 번갈아 실행하며 실행 이름은 매번 새로 정한다.
+
+```bash
+set -eu
+export OUT="$PWD/artifacts/load-tests/2026-12-pipeline-scale-out"
+export TMPDIR="$OUT" MPLCONFIGDIR="$OUT/comparison/mpl" PYTHONDONTWRITEBYTECODE=1
+export GOOGLE_APPLICATION_CREDENTIALS=/nonexistent CLOUDSDK_CONFIG=/nonexistent
+export AUDIO_PART_DURATION_SEC=300 AUDIO_PART_OVERLAP_SEC=5
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+cd services/pipeline-worker
+label="repeat$(date -u +%Y%m%d%H%M%S)"
+for n in 1 2 3; do
+  for side in before after; do
+    timeout -k 30 2200 .venv/bin/python -m tools.scale_out.compare \
+      "$label-$side-$n" "$side" 16 --mode replay --offset "$(((n-1)*8))" --timeout 1800
+  done
+done
+timeout 180 .venv/bin/python -m tools.scale_out.compare_plot "$label" "동시 제출 16편"
+timeout 180 .venv/bin/python -m tools.scale_out.compare_report "$label"
+```
+
+동시 제출에는 기존 `ingress.py`의 `http_sender`와 `timed_burst`를 썼다. 이전 DB 주소와 요청별 관측 함수를 받을 수 있게 했고, 옛 버전에 없는 일괄 등록 설정은 읽지 않는다. 같은 API에 6개 소켓으로 단건 요청을 보낸다. 속도 시험에는 앞의 호출 인수를 예컨대 `"$label-$side-$n" "$side" 84 --mode replay --offset "$(((n-1)*8))" --rate 14 --duration 360 --timeout 2160`으로 바꾼다. `timeout`의 바깥 제한도 워밍업과 정리 시간을 포함하도록 늘린다. `load-tests/k6/scenarios/pipeline-video.js`가 예정 시각을 기록한다. 장애는 모의 지연 0.25초에서 `24 --fault kill`, `24 --fault term`, 소비를 멈춘 상태에서 `8 --fault publish`로 재현한다. 발행 실패는 `result.json`과 `http.jsonl`에서 별도로 집계한다.
+
+실행별 `warm.json`은 제외한 워밍업, `videos.csv`는 예정·전송·응답과 완료 지연, `durations.csv`는 단계별 소요 시간, `timeline.csv`는 1초 자원·큐·처리량이다. `summary.json`에는 p50·p95·p99, 단계별 시작·성공·실패율, HTTP 상태와 자원 수치가 있다. 실제 저장 결과와 메시지 대조는 `result.json`에 있다. `compare_report`에 원하는 실험 이름을 함께 넘기면 `ranges.csv`(실행별 값·중앙값·범위)와 `minutes.csv`(유입 중 1분 단위 변화)를 다시 만든다. 시간 제한에 걸린 표본은 `_partial`로 분리한다.
+
+</details>
+<!-- /reproduce -->
+
+### 64편을 한꺼번에 제출한 결과
+
+전후 각각 192편이 모두 완료됐다. 접수는 단건 요청 64건의 첫 시작부터 마지막 응답까지 전 28.6 [25.3~34.4]건/초, 후 96.3 [51.1~100.2]건/초였다. 영상 완료율은 0.2285 [0.2238~0.2289]편/초와 0.2278 [0.2258~0.2292]편/초였다. 전후 지연은 U=18,574, p=0.896, 중앙값 비율 0.993이었다. 워밍업은 전 20.57 [19.80~20.98]초, 후 19.49 [19.47~20.04]초였다.
+
+대기 중에 같은 단계의 여유가 있는 시간은 32 [26~33]초에서 7 [7~9]초로, 비율은 11.1 [9.3~11.8]%에서 2.5 [2.5~3.2]%로 줄었다. STT가 상한에 머문 비율은 전 91.1 [88.9~92.9]%, 후 91.8 [90.1~93.6]%다. **영상 완료 속도는 차이를 확인할 수 없음**으로 판단했다. DB 연결 최대는 전 69 [67~72]개, 후 18 [18~19]개였다. 근거는 `comparison/burst64-{before,after}-{1,2,3}/`, `burst64-checked.csv`, `burst64-tests.json`, `burst64-{1,2,3}.png`다.
