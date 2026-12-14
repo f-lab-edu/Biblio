@@ -351,3 +351,22 @@ timeout 35 docker stop biblio-pipe-db
 원본 로그는 `artifacts/load-tests/2026-12-pipeline-scale-out/`에 있다. 변경 전은 `ingress-before.log`, `scheduler-before.log`, `before-kill.log`를 참조한다. 과거 측정용 `baseline.py`와 `INGEST_MODE=legacy`는 기존 코드와 스키마에서만 실행한다. 변경 후는 `release-*.log`, `live-bulk-16384.log`, `visibility-plans.log`, `verified-*.log`, `replay-verified.log`, `stream-*.log`, `httpx-*.log`, `role-*.log`, `live-tcp-10000.log`, `asgi-*.log`, `slots-*.log`, `slots-*.plan`, `end-10000.log`, `live-commit.log`와 각 실험의 `events.jsonl`을 참조한다.
 
 인메모리 브로커에는 DB와의 원자적 발행 보장이 없다. 부하·장애 실험에 한해 외부 유료 API 호출은 0회, 비용은 0원이다. 자격증명을 차단하고 재생 자료와 모의 어댑터를 사용했다. DB 세션이 살아 있는 채로 프로세스가 멈추면 별도 감시가 필요하다. 외부 사업자가 이미 접수한 호출은 장애 시 다시 제출될 수 있다. 저장 결과의 중복 검증 범위는 새 영상 ID별 DB 반영까지다.
+
+## 전후 비교
+
+동일 코드 A/A에서 변경 후 버전으로 24편씩 두 번 처리했다. STT·Vision·임베딩을 각각 250ms로 고정했다. 워밍업 1편(1.87초와 2.47초)을 제외했다. 완료율은 2.079와 2.154편/초, 완료 지연 p50은 7.653초와 5.822초, p95는 11.190초와 10.194초, p99는 11.469초와 10.971초였다. 큰 값을 작은 값으로 나눈 배율은 각각 1.036, 1.314, 1.098, 1.045다. 두 실행 모두 24편을 완료했고 결과 누락과 데드락은 없었다. 같은 호스트에서 CUDA 의존성과 모델을 내려받던 시점이 일부 겹쳤다. 실제 지연 재생에는 별도로 A/A를 반복한다. 원본은 `comparison/aa-after-{1,2}/`에 있다.
+
+### 무결성
+
+발행 실패는 두 DB의 `pgmq.q_preprocess_request`에 같은 `BEFORE INSERT` 예외를 걸어 재현했다. 각 8건씩 3회, 양쪽 모두 24건이 HTTP 500이었다. 메시지 없이 남은 영상은 변경 전 8 [8~8]건, 변경 후 0 [0~0]건이었다. 옛 `VideoService.create_video`는 `session.commit()` 뒤에 `_publish_message`를 호출한다. 변경 후에는 `ExternalVideoIngestWriter`가 같은 트랜잭션에서 두 작업을 수행한다. 발행 장애 때 남은 행은 성공 응답 뒤의 유실과 구분했다. 원본은 `comparison/publish-{before,after}-{1,2,3}/`의 `http.jsonl`, `result.json`, `api.log`다.
+
+워커 4개 중 1개에 신호를 보냈다. 각 조건에서 24편씩 3회, 각 버전에서 두 종류의 장애를 합쳐 144/144편이 완료됐다. 유실·중복 반영·정체·데드락은 모두 0건이었다.
+
+| 관측값(중앙값 [최소~최대]) | 전 | 후 |
+|---|---:|---:|
+| STT 중 SIGKILL 뒤 동일 메시지 인계(ms) | 11,951.66 [11,919.01~12,023.06] | 79.20 [72.09~116.29] |
+| Vision 중 SIGTERM 뒤 인계(ms) | 해당 없음, 원래 워커가 완료 | 36.06 [26.07~100.27] |
+| SIGTERM 뒤 프로세스 종료(ms) | 3,483.42 [3,461.29~3,530.76] | 205.69 [191.83~213.24] |
+| SIGTERM 때 모의 Vision 재호출(총 3회 시험) | 0 | 4 |
+
+옛 워커는 SIGKILL 때 가시성 제한 12초가 지나야 다른 소비자가 같은 메시지를 읽었다. SIGTERM 때는 원래 프로세스가 실행 중이던 작업을 마쳤다. 장애 지점을 고정하려고 모의 호출에 넣은 3초 대기도 이 종료 시간에 들어간다. 변경 후에는 진행 중인 작업이 취소되고 다른 워커가 슬롯을 인계했다. SIGTERM 3회 동안 다른 STT 요청도 1회 반복됐다. 외부 요청 반복과 DB 결과 중복을 구분했다. 근거는 `comparison/{kill,term}-{before,after}-{1,2,3}/`의 `events.jsonl`, `result.json`, `exit.json`이다.
