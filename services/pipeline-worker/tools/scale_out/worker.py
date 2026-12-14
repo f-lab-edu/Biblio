@@ -117,14 +117,16 @@ class OfflineReplay(replay.Replay):
         async def track(consumer, message, handler_input):
             stage = message.message_type.value
             key = str(getattr(handler_input, "message_id", message.trace_id))
-            self.record("start", key, stage=stage)
+            self.record("start", key, stage=stage, trace=str(message.trace_id))
+            outcome = "exception"
             try:
                 result = await dispatch(consumer, message, handler_input)
+                outcome = getattr(result, "outcome", "SUCCEEDED")
                 if stage in replay.bootstrap.STAGE_QUEUE_NAMES:
                     await self._pause_victim("after-" + stage)
                 return result
             finally:
-                self.record("end", key, stage=stage)
+                self.record("end", key, stage=stage, outcome=outcome)
 
         replay.bootstrap.PipelineWorkerConsumer._dispatch = track
         replay.bootstrap.PipelineWorkerConsumer._claim_stage_message = track_skips

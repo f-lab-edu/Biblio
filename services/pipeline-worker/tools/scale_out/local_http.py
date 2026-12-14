@@ -118,6 +118,7 @@ async def http_client(app, mode, stats):
     ))
     with loopback_listener() as listener:
         port = listener.getsockname()[1]
+        stats["loopback_port"] = port
         serving = asyncio.create_task(server.serve(sockets=[listener]))
         try:
             async with asyncio.timeout(20):

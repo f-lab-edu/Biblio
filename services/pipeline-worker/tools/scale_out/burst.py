@@ -367,7 +367,7 @@ async def verify_replay(db, folder, ids):
     return len(signatures)
 
 
-async def verified_archives(db):
+async def verified_archives(db, *, require_trace=True):
     matched = await db.fetchrow("""
         WITH requests AS (
             SELECT (message->'video_ids'->>0)::uuid AS video, message->>'trace_id' AS trace
@@ -380,29 +380,29 @@ async def verified_archives(db):
           (SELECT count(DISTINCT trace) FROM runs) AS "PREPROCESS_REQUEST",
           (SELECT count(DISTINCT r.id) FROM runs r
            JOIN pgmq.a_normalize_video n ON n.msg_id=r.normalization_message_id
-           WHERE n.message->>'trace_id'=r.trace AND n.message->>'video_id'=r.video
+           WHERE (NOT $1::boolean OR n.message->>'trace_id'=r.trace) AND n.message->>'video_id'=r.video
              AND n.message->>'pipeline_run_id'=r.id::text) AS "NORMALIZE_VIDEO",
           (SELECT count(DISTINCT p.audio_part_id) FROM runs r
            JOIN pipeline_audio_part p ON p.pipeline_run_id=r.id
            JOIN pgmq.a_transcribe_part t ON t.msg_id=p.message_id
-           WHERE t.message->>'trace_id'=r.trace AND t.message->>'video_id'=r.video
+           WHERE (NOT $1::boolean OR t.message->>'trace_id'=r.trace) AND t.message->>'video_id'=r.video
              AND t.message->>'pipeline_run_id'=r.id::text
              AND t.message->>'audio_part_id'=p.audio_part_id::text) AS "TRANSCRIBE_PART",
           (SELECT count(DISTINCT r.id) FROM runs r
            JOIN pgmq.a_assemble_chunks a ON (a.message->>'pipeline_run_id')::uuid=r.id
-           WHERE a.message->>'trace_id'=r.trace AND a.message->>'video_id'=r.video) AS "ASSEMBLE_CHUNKS",
+           WHERE (NOT $1::boolean OR a.message->>'trace_id'=r.trace) AND a.message->>'video_id'=r.video) AS "ASSEMBLE_CHUNKS",
           (SELECT count(DISTINCT w.chunk_work_id) FROM runs r
            JOIN pipeline_chunk_work w ON w.pipeline_run_id=r.id
            JOIN pgmq.a_enrich_chunk e ON e.msg_id=w.enrichment_message_id
-           WHERE e.message->>'trace_id'=r.trace AND e.message->>'video_id'=r.video
+           WHERE (NOT $1::boolean OR e.message->>'trace_id'=r.trace) AND e.message->>'video_id'=r.video
              AND e.message->>'pipeline_run_id'=r.id::text
              AND e.message->>'chunk_work_id'=w.chunk_work_id::text) AS "ENRICH_CHUNK",
           (SELECT count(DISTINCT b.batch_id) FROM runs r
            JOIN pipeline_chunk_work w ON w.pipeline_run_id=r.id
            JOIN pipeline_embedding_batch b ON b.batch_id=w.embedding_batch_id
            JOIN pgmq.a_embed_batch e ON e.msg_id=b.message_id
-           WHERE e.message->>'trace_id'=r.trace AND e.message->>'batch_id'=b.batch_id::text) AS "EMBED_BATCH"
-    """)
+           WHERE (NOT $1::boolean OR e.message->>'trace_id'=r.trace) AND e.message->>'batch_id'=b.batch_id::text) AS "EMBED_BATCH"
+    """, require_trace)
     return dict(matched)
 
 

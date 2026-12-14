@@ -99,22 +99,33 @@ class OverloadRejected(RuntimeError):
     """Only a confirmed pre-admission rejection permits a retry in this test."""
 
 
-@asynccontextmanager
-async def http_sender(mode, request, user, stats):
-    from local_http import http_client
+def http_app(database_url, stats, *, legacy=False):
     from src.core.config import Settings
     from src.infra.inmemory_storage import InMemoryStorageClient
     from src.main import create_app
-    from src.services.external_video_ingest import build_ingest_batch_policy
-    from tests.support import TEST_JWT_SIGNING_KEY, auth_headers, create_token
+    from tests.support import TEST_JWT_SIGNING_KEY
 
     settings = Settings(
         _env_file=None, GCP_PROJECT_ID="offline", GCS_VIDEO_BUCKET_NAME="offline",
-        JWT_SECRET_KEY=TEST_JWT_SIGNING_KEY, DATABASE_URL=service_url(), BROKER_TYPE="pgmq",
+        JWT_SECRET_KEY=TEST_JWT_SIGNING_KEY, DATABASE_URL=database_url, BROKER_TYPE="pgmq",
     )
-    stats["policy"] = asdict(build_ingest_batch_policy(settings)) if settings.external_ingest_batch_enabled else None
+    if not legacy and settings.external_ingest_batch_enabled:
+        from src.services.external_video_ingest import build_ingest_batch_policy
+
+        stats["policy"] = asdict(build_ingest_batch_policy(settings))
+    else:
+        stats["policy"] = None
     app = create_app(settings=settings)
     app.state.container.storage_client = InMemoryStorageClient()
+    return app
+
+
+@asynccontextmanager
+async def http_sender(mode, request, user, stats, *, database_url=None, legacy=False, observe=None):
+    from local_http import http_client
+    from tests.support import TEST_JWT_SIGNING_KEY, auth_headers, create_token
+
+    app = http_app(database_url or service_url(), stats, legacy=legacy)
     headers = auth_headers(create_token(TEST_JWT_SIGNING_KEY, str(user)))
     item = request.model_dump_json().encode()
     bulk = mode.endswith("-batch")
@@ -123,7 +134,15 @@ async def http_sender(mode, request, user, stats):
     async with http_client(app, mode, stats) as post:
         async def send(trace_id, size):
             body = b'{"videos":[' + b",".join([item] * size) + b"]}" if bulk else item
-            response = await post(endpoint, headers={**headers, "X-Trace-Id": str(trace_id)}, content=body)
+            started = time.time()
+            try:
+                response = await post(endpoint, headers={**headers, "X-Trace-Id": str(trace_id)}, content=body)
+            except Exception:
+                if observe:
+                    observe(trace_id, started, None)
+                raise
+            if observe:
+                observe(trace_id, started, response)
             if response.headers.get("X-Trace-Id") != str(trace_id):
                 raise RuntimeError("Trace ID mismatch")
             if response.status_code != 202:
