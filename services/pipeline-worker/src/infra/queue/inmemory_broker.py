@@ -37,6 +37,11 @@ class InMemoryBrokerClient(BrokerClient):
         )
         return message_id
 
+    async def send_batch(
+        self, session: AsyncSession, queue_name: str, payloads: list[dict[str, object]],
+    ) -> list[int]:
+        return [await self.send(session, queue_name, payload) for payload in payloads]
+
     async def consume(self, queue_name: str, *, limit: int = 1) -> list[BrokerMessage]:
         now = monotonic()
         messages = []

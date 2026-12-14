@@ -20,7 +20,8 @@ def test_pipeline_work_models_include_required_tables_and_constraints() -> None:
         "pipeline_audio_part",
         "pipeline_chunk_work",
         "pipeline_embedding_batch",
-        "pipeline_stage_schedule",
+        "pipeline_consumer_slot",
+        "pipeline_worker_policy",
     }.issubset(Base.metadata.tables)
     run_index_names = {
         index.name for index in Base.metadata.tables["pipeline_run"].indexes

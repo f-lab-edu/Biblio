@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.infra.db.models import (
@@ -14,12 +14,6 @@ from src.infra.db.models import (
     VectorIndexEntryModel,
     VideoModel,
 )
-from src.infra.db.pipeline_dispatch_unit_of_work import (
-    SqlAlchemyPipelineDispatchUnitOfWork,
-    TransactionBoundPublisher,
-    acquire_stage_lock,
-    lock_batch_videos,
-)
 from src.infra.db.pipeline_work_repository import PipelineWorkRepository
 from src.schemas.messages import EmbedBatchMessage
 from src.services.embedding_service import (
@@ -27,7 +21,6 @@ from src.services.embedding_service import (
     EmbeddingChunkInput,
     EmbeddingCommitDecision,
 )
-from src.services.pipeline_work_scheduler import PipelineWorkScheduler
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,22 +31,28 @@ class _ChunkState:
     chunk: ChunkModel
 
 
+async def lock_batch_videos(session: AsyncSession, batch_id: UUID) -> dict[UUID, str]:
+    rows = await session.execute(
+        select(VideoModel.id, VideoModel.status)
+        .join(PipelineRunModel, PipelineRunModel.video_id == VideoModel.id)
+        .join(
+            PipelineChunkWorkModel,
+            PipelineChunkWorkModel.pipeline_run_id == PipelineRunModel.id,
+        )
+        .where(PipelineChunkWorkModel.embedding_batch_id == batch_id)
+        .order_by(VideoModel.id)
+        .with_for_update(of=VideoModel)
+    )
+    return dict(rows.all())
+
+
 class SqlAlchemyEmbeddingRepository:
     def __init__(
         self,
         *,
         session_factory: async_sessionmaker[AsyncSession],
-        publisher: TransactionBoundPublisher,
-        scheduler: PipelineWorkScheduler,
-        embedding_capacity: int,
-        embedding_batch_size: int = 16,
     ) -> None:
         self._session_factory = session_factory
-        self._dispatch = SqlAlchemyPipelineDispatchUnitOfWork(
-            session_factory, publisher, embedding_batch_size=embedding_batch_size,
-        )
-        self._scheduler = scheduler
-        self._embedding_capacity = embedding_capacity
 
     async def load_input(
         self,
@@ -63,7 +62,6 @@ class SqlAlchemyEmbeddingRepository:
     ) -> EmbeddingBatchInput | None:
         async with self._session_factory() as session:
             async with session.begin():
-                await acquire_stage_lock(session, "EMBED_BATCH")
                 await lock_batch_videos(session, message.batch_id)
                 batch = await session.get(
                     PipelineEmbeddingBatchModel,
@@ -93,8 +91,7 @@ class SqlAlchemyEmbeddingRepository:
         input_record: EmbeddingBatchInput,
         vectors: list[list[float]],
     ) -> EmbeddingCommitDecision:
-        async with self._dispatch.begin("EMBED_BATCH") as transaction:
-            session = transaction.session
+        async with self._session_factory.begin() as session:
             await self._lock_videos(session, input_record)
             batch = await session.get(
                 PipelineEmbeddingBatchModel,
@@ -110,18 +107,11 @@ class SqlAlchemyEmbeddingRepository:
                 input_record,
                 vectors,
             )
-            await self._finish_batch(session, batch, stored_count=stored_count)
+            self._finish_batch(batch, stored_count=stored_count)
+            await session.flush()
             completed_videos = await self._mark_completed_videos(
                 session,
                 touched_runs,
-            )
-
-            await session.flush()
-            await self._scheduler.dispatch_in_transaction(
-                transaction,
-                "EMBED_BATCH",
-                self._embedding_capacity,
-                trace_id=message.trace_id,
             )
         discarded_count = len(input_record.chunks) - stored_count
         return EmbeddingCommitDecision(
@@ -139,8 +129,7 @@ class SqlAlchemyEmbeddingRepository:
         message_id: int,
         failure_code: str,
     ) -> bool:
-        async with self._dispatch.begin("ENRICH_CHUNK", "EMBED_BATCH") as transaction:
-            session = transaction.session
+        async with self._session_factory.begin() as session:
             await lock_batch_videos(session, message.batch_id)
             batch = await session.get(
                 PipelineEmbeddingBatchModel,
@@ -162,12 +151,6 @@ class SqlAlchemyEmbeddingRepository:
                 failed_at=failed_at,
             )
             await session.flush()
-            await self._scheduler.dispatch_in_transaction(
-                transaction,
-                "EMBED_BATCH",
-                self._embedding_capacity,
-                trace_id=message.trace_id,
-            )
         return True
 
     async def _store_batch_results(
@@ -179,39 +162,36 @@ class SqlAlchemyEmbeddingRepository:
     ) -> tuple[int, dict[UUID, tuple[PipelineRunModel, VideoModel]]]:
         stored_count = 0
         touched_runs: dict[UUID, tuple[PipelineRunModel, VideoModel]] = {}
-        completed_at = await session.scalar(select(func.now()))
+        states = await self._batch_states(session, message.batch_id)
+        indexed = await self._lock_index_entries(session, input_record)
         for chunk_input, vector in zip(input_record.chunks, vectors, strict=True):
-            state = await self._load_chunk_state(
-                session,
-                chunk_input.chunk_work_id,
-                lock=True,
-            )
+            state = states.get(chunk_input.chunk_work_id)
             if not self._can_store_result(message, input_record, chunk_input, state):
                 self._cancel_running_work(state)
                 continue
             assert state is not None
-            await self._upsert_vector(
+            self._store_vector(
                 session,
                 state,
+                existing=indexed.get(state.chunk.id),
                 index_name=input_record.index_name,
                 model_version=input_record.model_version,
                 vector=vector,
             )
             state.work.embedding_status = "COMPLETED"
             state.work.embedding_failure_code = None
-            state.work.embedding_completed_at = completed_at
+            state.work.embedding_completed_at = func.now()
             touched_runs[state.run.id] = (state.run, state.video)
             stored_count += 1
         return stored_count, touched_runs
 
     @staticmethod
-    async def _finish_batch(
-        session: AsyncSession,
+    def _finish_batch(
         batch: PipelineEmbeddingBatchModel,
         *,
         stored_count: int,
     ) -> None:
-        finished_at = await session.scalar(select(func.now()))
+        finished_at = func.now()
         if stored_count:
             batch.status = "COMPLETED"
             batch.completed_at = finished_at
@@ -248,8 +228,9 @@ class SqlAlchemyEmbeddingRepository:
         failed_at: datetime,
     ) -> None:
         failed_runs: dict[UUID, _ChunkState] = {}
+        states = await self._batch_states(session, batch.batch_id)
         for chunk_work_id in self._chunk_work_ids(batch):
-            state = await self._load_chunk_state(session, chunk_work_id, lock=True)
+            state = states.get(chunk_work_id)
             if state is None or state.work.embedding_status != "RUNNING":
                 continue
             state.work.embedding_status = "FAILED"
@@ -271,8 +252,9 @@ class SqlAlchemyEmbeddingRepository:
         batch: PipelineEmbeddingBatchModel,
     ) -> tuple[EmbeddingChunkInput, ...]:
         chunks: list[EmbeddingChunkInput] = []
+        states = await self._batch_states(session, batch.batch_id)
         for chunk_work_id in self._chunk_work_ids(batch):
-            state = await self._load_chunk_state(session, chunk_work_id, lock=True)
+            state = states.get(chunk_work_id)
             if state is None:
                 raise RuntimeError(f"Embedding chunk state missing: {chunk_work_id}")
             if not self._state_is_executable(message, state):
@@ -290,35 +272,19 @@ class SqlAlchemyEmbeddingRepository:
         return tuple(chunks)
 
     @staticmethod
-    async def _load_chunk_state(
-        session: AsyncSession,
-        chunk_work_id: UUID,
-        *,
-        lock: bool,
-    ) -> _ChunkState | None:
-        work = await session.get(
-            PipelineChunkWorkModel,
-            chunk_work_id,
-            with_for_update=True if lock else None,
+    async def _batch_states(session: AsyncSession, batch_id: UUID) -> dict[UUID, _ChunkState]:
+        # The caller already locked the participating videos in UUID order.
+        rows = await session.execute(
+            select(PipelineChunkWorkModel, PipelineRunModel, VideoModel, ChunkModel)
+            .select_from(PipelineChunkWorkModel)
+            .join(PipelineRunModel, PipelineRunModel.id == PipelineChunkWorkModel.pipeline_run_id)
+            .join(VideoModel, VideoModel.id == PipelineRunModel.video_id)
+            .join(ChunkModel, ChunkModel.id == PipelineChunkWorkModel.chunk_id)
+            .where(PipelineChunkWorkModel.embedding_batch_id == batch_id)
+            .order_by(PipelineChunkWorkModel.chunk_work_id)
+            .with_for_update(of=(PipelineRunModel, PipelineChunkWorkModel))
         )
-        if work is None or work.chunk_id is None:
-            return None
-        run = await session.get(
-            PipelineRunModel,
-            work.pipeline_run_id,
-            with_for_update=True if lock else None,
-        )
-        chunk = await session.get(ChunkModel, work.chunk_id)
-        if run is None or chunk is None:
-            return None
-        video = await session.get(
-            VideoModel,
-            run.video_id,
-            with_for_update=True if lock else None,
-        )
-        if video is None:
-            return None
-        return _ChunkState(work=work, run=run, video=video, chunk=chunk)
+        return {work.chunk_work_id: _ChunkState(work, run, video, chunk) for work, run, video, chunk in rows}
 
     @staticmethod
     def _batch_matches(
@@ -376,20 +342,29 @@ class SqlAlchemyEmbeddingRepository:
             state.work.embedding_cancelled_at = func.now()
 
     @staticmethod
-    async def _upsert_vector(
+    async def _lock_index_entries(
+        session: AsyncSession, input_record: EmbeddingBatchInput,
+    ) -> dict[UUID, tuple[UUID, UUID, UUID | None, str]]:
+        entry = VectorIndexEntryModel
+        rows = await session.execute(
+            select(entry.chunk_id, entry.video_id, entry.user_id, entry.project_id, entry.embedding_model_version)
+            .where(entry.index_name == input_record.index_name,
+                   entry.chunk_id.in_([chunk.chunk_id for chunk in input_record.chunks]))
+            .order_by(entry.chunk_id)
+            .with_for_update()
+        )
+        return {row.chunk_id: (row.video_id, row.user_id, row.project_id, row.embedding_model_version) for row in rows}
+
+    @staticmethod
+    def _store_vector(
         session: AsyncSession,
         state: _ChunkState,
         *,
+        existing: tuple[UUID, UUID, UUID | None, str] | None,
         index_name: str,
         model_version: str,
         vector: list[float],
     ) -> None:
-        identity = {"index_name": index_name, "chunk_id": state.chunk.id}
-        existing = await session.get(
-            VectorIndexEntryModel,
-            identity,
-            with_for_update=True,
-        )
         if existing is None:
             session.add(
                 VectorIndexEntryModel(
@@ -403,7 +378,10 @@ class SqlAlchemyEmbeddingRepository:
                 )
             )
             return
-        if existing.embedding_model_version != model_version:
+        video = state.video
+        if existing[:3] != (video.id, video.user_id, video.project_id):
+            raise RuntimeError("Existing vector belongs to another video or project")
+        if existing[3] != model_version:
             raise RuntimeError(
                 "Existing vector model version does not match embedding batch"
             )
@@ -416,13 +394,36 @@ class SqlAlchemyEmbeddingRepository:
     ) -> bool:
         if not SqlAlchemyEmbeddingRepository._run_state_is_complete(run, video):
             return False
-        if not await SqlAlchemyEmbeddingRepository._all_parts_completed(session, run):
-            return False
-        return await SqlAlchemyEmbeddingRepository._all_chunk_vectors_completed(
-            session,
-            run,
-            video,
+        part = PipelineAudioPartModel
+        work = PipelineChunkWorkModel
+        vector = VectorIndexEntryModel
+        parts_complete = (
+            select(and_(
+                func.count() == run.total_part_count,
+                func.count().filter(part.status == "COMPLETED") == run.total_part_count,
+            ))
+            .select_from(part)
+            .where(part.pipeline_run_id == run.id)
+            .scalar_subquery()
         )
+        vectors_complete = (
+            select(and_(
+                func.count() == run.next_chunk_index,
+                func.count(vector.chunk_id).filter(
+                    work.enrichment_status == "COMPLETED", work.embedding_status == "COMPLETED",
+                ) == run.next_chunk_index,
+            ))
+            .select_from(work)
+            .outerjoin(vector, and_(
+                vector.video_id == video.id,
+                vector.chunk_id == work.chunk_id,
+                vector.index_name == work.index_name,
+                vector.embedding_model_version == work.embedding_model_version,
+            ))
+            .where(work.pipeline_run_id == run.id)
+            .scalar_subquery()
+        )
+        return bool(await session.scalar(select(and_(parts_complete, vectors_complete))))
 
     @staticmethod
     def _run_state_is_complete(
@@ -438,69 +439,14 @@ class SqlAlchemyEmbeddingRepository:
             or run.normalization_status != "COMPLETED"
             or not run.transcript_completed
             or not run.assembly_completed
-            or run.total_part_count is None
+            or not run.total_part_count
+            or not run.next_chunk_index
             or run.next_part_index != run.total_part_count
             or bool(run.pending_words)
             or bool(run.chunk_buffer)
         ):
             return False
         return True
-
-    @staticmethod
-    async def _all_parts_completed(
-        session: AsyncSession,
-        run: PipelineRunModel,
-    ) -> bool:
-        expected_count = run.total_part_count
-        if expected_count is None:
-            return False
-        part_statuses = list(
-            await session.scalars(
-                select(PipelineAudioPartModel.status).where(
-                    PipelineAudioPartModel.pipeline_run_id == run.id
-                )
-            )
-        )
-        if len(part_statuses) != expected_count or any(
-            status != "COMPLETED" for status in part_statuses
-        ):
-            return False
-        return True
-
-    @staticmethod
-    async def _all_chunk_vectors_completed(
-        session: AsyncSession,
-        run: PipelineRunModel,
-        video: VideoModel,
-    ) -> bool:
-        works = list(
-            await session.scalars(
-                select(PipelineChunkWorkModel).where(
-                    PipelineChunkWorkModel.pipeline_run_id == run.id
-                )
-            )
-        )
-        if not works or any(
-            work.enrichment_status != "COMPLETED"
-            or work.embedding_status != "COMPLETED"
-            or work.chunk_id is None
-            for work in works
-        ):
-            return False
-
-        vector_keys = {
-            (entry.index_name, entry.chunk_id, entry.embedding_model_version)
-            for entry in await session.scalars(
-                select(VectorIndexEntryModel).where(
-                    VectorIndexEntryModel.video_id == video.id
-                )
-            )
-        }
-        return all(
-            (work.index_name, work.chunk_id, work.embedding_model_version)
-            in vector_keys
-            for work in works
-        )
 
     @staticmethod
     async def _lock_videos(

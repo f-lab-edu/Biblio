@@ -311,6 +311,8 @@ class PipelineChunkWorkModel(Base):
             "enrichment_status",
             "enrichment_ready_at",
         ),
+        Index("idx_pipeline_chunk_work_batch", "embedding_batch_id"),
+        Index("idx_pipeline_chunk_work_chunk", "chunk_id"),
         Index(
             "idx_pipeline_chunk_work_embedding",
             "embedding_status",
@@ -354,24 +356,29 @@ class PipelineChunkWorkModel(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), server_default=func.now(), onupdate=func.now())
 
 
-class PipelineStageScheduleModel(Base):
-    __tablename__ = "pipeline_stage_schedule"
+class PipelineWorkerPolicyModel(Base):
+    __tablename__ = "pipeline_worker_policy"
+    __table_args__ = (CheckConstraint("singleton"),)
+
+    singleton: Mapped[bool] = mapped_column(Boolean(), primary_key=True)
+    limits: Mapped[dict] = mapped_column(METADATA_JSON_TYPE)
+
+
+class PipelineConsumerSlotModel(Base):
+    __tablename__ = "pipeline_consumer_slot"
     __table_args__ = (
-        CheckConstraint(
-            "stage IN ('NORMALIZE_VIDEO','TRANSCRIBE_PART','ASSEMBLE_CHUNKS','ENRICH_CHUNK','EMBED_BATCH')",
-            name="ck_pipeline_stage_schedule_stage",
-        ),
+        CheckConstraint("(owner IS NULL) = (message_id IS NULL)"),
     )
 
-    pipeline_run_id: Mapped[UUID] = mapped_column(ForeignKey("pipeline_run.id", ondelete="CASCADE"), primary_key=True)
-    stage: Mapped[str] = mapped_column(Text(), primary_key=True)
-    last_dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=func.now(), server_default=func.now(), onupdate=func.now())
+    queue_name: Mapped[str] = mapped_column(Text(), primary_key=True)
+    slot: Mapped[int] = mapped_column(Integer(), primary_key=True)
+    owner: Mapped[int | None] = mapped_column(Integer())
+    message_id: Mapped[int | None] = mapped_column(BigInteger())
 
 
 class AssetModel(Base):
     __tablename__ = "asset"
+    __table_args__ = (Index("idx_asset_video", "video_id"),)
 
     id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
     video_id: Mapped[UUID] = mapped_column(ForeignKey("video.id"))
@@ -383,6 +390,7 @@ class AssetModel(Base):
 
 class TranscriptSegmentModel(Base):
     __tablename__ = "transcript_segment"
+    __table_args__ = (Index("idx_transcript_segment_video", "video_id"),)
 
     id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
     video_id: Mapped[UUID] = mapped_column(ForeignKey("video.id"))
@@ -395,6 +403,10 @@ class TranscriptSegmentModel(Base):
 
 class ChunkModel(Base):
     __tablename__ = "chunk"
+    __table_args__ = (
+        Index("idx_chunk_video", "video_id"),
+        Index("idx_chunk_keyframe_asset", "keyframe_asset_id"),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
     video_id: Mapped[UUID] = mapped_column(ForeignKey("video.id"))
@@ -414,6 +426,10 @@ class ChunkModel(Base):
 
 class VectorIndexEntryModel(Base):
     __tablename__ = "vector_index_entry"
+    __table_args__ = (
+        Index("idx_vector_index_entry_video", "video_id"),
+        Index("idx_vector_index_entry_chunk", "chunk_id"),
+    )
 
     index_name: Mapped[str] = mapped_column(
         String(128),

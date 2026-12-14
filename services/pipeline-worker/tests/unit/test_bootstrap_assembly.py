@@ -7,12 +7,10 @@ Tests the parts that are unit-testable without external services.
 import pytest
 
 from src.bootstrap import (
-    CONSUMER_QUEUE_NAMES,
+    global_limits,
     ProductionContext,
     QUEUE_NAMES,
-    _queue_visibility_timeouts,
     _to_asyncpg_dsn,
-    _validate_recovery_timeouts,
     consumer_loop_specs,
 )
 from src.config.settings import Settings
@@ -39,60 +37,10 @@ def test_queue_names_match_message_types() -> None:
 
 
 def test_consumer_reads_only_queues_with_registered_handlers() -> None:
-    assert CONSUMER_QUEUE_NAMES == [
-        "PREPROCESS_REQUEST",
-        "NORMALIZE_VIDEO",
-        "TRANSCRIBE_PART",
-        "ENRICH_CHUNK",
-        "EMBED_BATCH",
-        "DELETE_REQUEST",
-        "PROJECT_DELETE_REQUEST",
-    ]
-
-
-def test_queue_visibility_timeouts_are_stage_specific() -> None:
-    settings = Settings(
-        _env_file=None,
-        BROKER_TYPE="pgmq",
-        DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/app",
-        GCP_PROJECT_ID="biblio-dev",
-        GCS_VIDEO_BUCKET_NAME="bucket-name",
-        EMBEDDING_API_URL="https://embedding.local/embed",
-        QUEUE_VISIBILITY_TIMEOUT_SEC=1800,
-        NORMALIZATION_QUEUE_VISIBILITY_TIMEOUT_SEC=7200,
-        TRANSCRIPTION_QUEUE_VISIBILITY_TIMEOUT_SEC=4200,
-        ENRICHMENT_QUEUE_VISIBILITY_TIMEOUT_SEC=120,
-        EMBEDDING_QUEUE_VISIBILITY_TIMEOUT_SEC=300,
-        DELETE_QUEUE_VISIBILITY_TIMEOUT_SEC=300,
-    )
-
-    assert _queue_visibility_timeouts(settings) == {
-        "PREPROCESS_REQUEST": 1800,
-        "NORMALIZE_VIDEO": 7200,
-        "TRANSCRIBE_PART": 4200,
-        "ENRICH_CHUNK": 120,
-        "EMBED_BATCH": 300,
-        "DELETE_REQUEST": 300,
-        "PROJECT_DELETE_REQUEST": 300,
-    }
-
-
-def test_recovery_timeout_validation_rejects_stale_equal_to_vt() -> None:
-    with pytest.raises(
-        ValueError,
-        match="STALE_PROCESSING_RECLAIM_SEC must be less than QUEUE_VISIBILITY_TIMEOUT_SEC",
-    ):
-        _validate_recovery_timeouts(
-            stale_processing_reclaim_sec=1800,
-            queue_visibility_timeout_sec=1800,
-        )
-
-
-def test_recovery_timeout_validation_accepts_stale_less_than_vt() -> None:
-    _validate_recovery_timeouts(
-        stale_processing_reclaim_sec=1500,
-        queue_visibility_timeout_sec=1800,
-    )
+    settings = Settings.model_construct(worker_queues=["TRANSCRIBE_PART"], worker_local_concurrency=2)
+    assert consumer_loop_specs(settings) == (("TRANSCRIBE_PART", 2),)
+    assert set(dict(global_limits(settings))) == set(QUEUE_NAMES)
+    assert dict(global_limits(settings))["TRANSCRIBE_PART"] == 8
 
 
 def test_consumer_loops_use_independent_stage_concurrency() -> None:
@@ -105,9 +53,10 @@ def test_consumer_loops_use_independent_stage_concurrency() -> None:
     )
 
     assert dict(consumer_loop_specs(settings)) == {
-        "PREPROCESS_REQUEST": 1,
+        "PREPROCESS_REQUEST": 4,
         "NORMALIZE_VIDEO": 1,
         "TRANSCRIBE_PART": 8,
+        "ASSEMBLE_CHUNKS": 4,
         "ENRICH_CHUNK": 4,
         "EMBED_BATCH": 1,
         "DELETE_REQUEST": 1,
@@ -124,13 +73,6 @@ async def test_production_context_cleanup_closes_all_resources() -> None:
         async def dispose(self) -> None:
             self.closed = True
 
-    class StubPool:
-        def __init__(self) -> None:
-            self.closed = False
-
-        async def close(self) -> None:
-            self.closed = True
-
     class StubCloser:
         def __init__(self) -> None:
             self.closed = False
@@ -139,19 +81,16 @@ async def test_production_context_cleanup_closes_all_resources() -> None:
             self.closed = True
 
     engine = StubEngine()
-    pool = StubPool()
     vision = StubCloser()
     embedding = StubCloser()
 
     ctx = ProductionContext(
         engine=engine,
-        pgmq_pool=pool,
         closers=(vision, embedding),
     )
 
     await ctx.cleanup()
 
     assert engine.closed is True
-    assert pool.closed is True
     assert vision.closed is True
     assert embedding.closed is True

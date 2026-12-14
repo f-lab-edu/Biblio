@@ -12,18 +12,13 @@ from src.infra.db.models import (
     PipelineRunModel,
     VideoModel,
 )
-from src.infra.db.pipeline_dispatch_unit_of_work import (
-    SqlAlchemyPipelineDispatchTransaction,
-    SqlAlchemyPipelineDispatchUnitOfWork,
-    TransactionBoundPublisher,
-)
+from src.infra.db.stage_publisher import StagePublisher, TransactionBoundPublisher
 from src.infra.db.pipeline_work_repository import PipelineWorkRepository
 from src.schemas.messages import EnrichChunkMessage
 from src.services.enrichment_service import (
     EnrichmentCommitDecision,
     EnrichmentInput,
 )
-from src.services.pipeline_work_scheduler import PipelineWorkScheduler
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,18 +34,10 @@ class SqlAlchemyEnrichmentRepository:
         *,
         session_factory: async_sessionmaker[AsyncSession],
         publisher: TransactionBoundPublisher,
-        scheduler: PipelineWorkScheduler,
-        enrichment_capacity: int,
-        embedding_capacity: int,
         embedding_batch_size: int = 16,
     ) -> None:
         self._session_factory = session_factory
-        self._dispatch = SqlAlchemyPipelineDispatchUnitOfWork(
-            session_factory, publisher, embedding_batch_size=embedding_batch_size,
-        )
-        self._scheduler = scheduler
-        self._enrichment_capacity = enrichment_capacity
-        self._embedding_capacity = embedding_capacity
+        self._stages = StagePublisher(publisher, embedding_batch_size)
 
     async def load_input(
         self,
@@ -79,8 +66,7 @@ class SqlAlchemyEnrichmentRepository:
         vision_result: VisionResult,
         enriched_text: str,
     ) -> EnrichmentCommitDecision:
-        async with self._dispatch.begin("ENRICH_CHUNK", "EMBED_BATCH") as transaction:
-            session = transaction.session
+        async with self._session_factory.begin() as session:
             state = await self._load_state(session, message, lock=True)
             reason = self._rejection_reason(message, message_id, state)
             if reason == "already_completed":
@@ -106,10 +92,7 @@ class SqlAlchemyEnrichmentRepository:
             state.work.embedding_failure_code = None
             state.work.embedding_ready_at = completed_at
             await session.flush()
-            await self._dispatch_ready_work(
-                transaction,
-                trace_id=message.trace_id,
-            )
+            await self._stages.embed(session, state.work, message.trace_id)
         return EnrichmentCommitDecision(True, "completed")
 
     async def fail(
@@ -119,8 +102,7 @@ class SqlAlchemyEnrichmentRepository:
         message_id: int,
         failure_code: str,
     ) -> bool:
-        async with self._dispatch.begin("ENRICH_CHUNK", "EMBED_BATCH") as transaction:
-            session = transaction.session
+        async with self._session_factory.begin() as session:
             state = await self._load_state(session, message, lock=True)
             reason = self._rejection_reason(message, message_id, state)
             if reason is not None:
@@ -137,12 +119,6 @@ class SqlAlchemyEnrichmentRepository:
                 session, state.video, state.run,
                 stage="ENRICH_CHUNK", failure_code=failure_code, trace_id=message.trace_id,
             )
-            await self._scheduler.dispatch_in_transaction(
-                transaction,
-                "ENRICH_CHUNK",
-                self._enrichment_capacity,
-                trace_id=message.trace_id,
-            )
         return True
 
     async def _load_state(
@@ -152,22 +128,24 @@ class SqlAlchemyEnrichmentRepository:
         *,
         lock: bool,
     ) -> _LockedEnrichmentState:
-        video = await session.get(
-            VideoModel,
-            message.video_id,
-            with_for_update=True if lock else None,
-        )
-        run = await session.get(
-            PipelineRunModel,
-            message.pipeline_run_id,
-            with_for_update=True if lock else None,
-        )
-        work = await session.get(
-            PipelineChunkWorkModel,
-            message.chunk_work_id,
-            with_for_update=True if lock else None,
-        )
-        return _LockedEnrichmentState(video=video, run=run, work=work)
+        if lock:
+            video = await session.get(VideoModel, message.video_id, with_for_update=True)
+            run = await session.get(PipelineRunModel, message.pipeline_run_id, with_for_update=True)
+            work = await session.get(PipelineChunkWorkModel, message.chunk_work_id, with_for_update=True)
+            return _LockedEnrichmentState(video=video, run=run, work=work)
+        row = (await session.execute(
+            select(VideoModel, PipelineRunModel, PipelineChunkWorkModel)
+            .select_from(VideoModel)
+            .join(PipelineRunModel, PipelineRunModel.video_id == VideoModel.id)
+            .join(PipelineChunkWorkModel, PipelineChunkWorkModel.pipeline_run_id == PipelineRunModel.id)
+            .where(
+                VideoModel.id == message.video_id, PipelineRunModel.id == message.pipeline_run_id,
+                PipelineChunkWorkModel.chunk_work_id == message.chunk_work_id,
+            )
+        )).one_or_none()
+        if row is None:
+            return _LockedEnrichmentState(None, None, None)
+        return _LockedEnrichmentState(*row)
 
     @staticmethod
     def _rejection_reason(
@@ -177,8 +155,6 @@ class SqlAlchemyEnrichmentRepository:
     ) -> str | None:
         if state.video is None:
             return "video_not_found"
-        if state.video.status == "DELETING":
-            return "video_deleting"
         if (
             state.run is None
             or not state.run.is_active
@@ -195,6 +171,8 @@ class SqlAlchemyEnrichmentRepository:
             return "already_completed"
         if state.work.enrichment_status != "RUNNING" or state.work.frame_ref is None:
             return "terminal_or_not_running"
+        if state.video.status == "DELETING":
+            return "video_deleting"
         return None
 
     @staticmethod
@@ -280,20 +258,3 @@ class SqlAlchemyEnrichmentRepository:
         if work is None or work.chunk_id != self._chunk_id(message):
             return EnrichmentCommitDecision(False, "completed_result_mismatch")
         return EnrichmentCommitDecision(True, "already_completed")
-
-    async def _dispatch_ready_work(
-        self,
-        transaction: SqlAlchemyPipelineDispatchTransaction,
-        *,
-        trace_id: UUID,
-    ) -> None:
-        for stage, capacity in (
-            ("ENRICH_CHUNK", self._enrichment_capacity),
-            ("EMBED_BATCH", self._embedding_capacity),
-        ):
-            await self._scheduler.dispatch_in_transaction(
-                transaction,
-                stage,
-                capacity,
-                trace_id=trace_id,
-            )

@@ -345,3 +345,22 @@ async def test_run_forever_stops_before_polling_another_message() -> None:
 
     assert handled == 1
     assert len(await broker.consume("PREPROCESS_REQUEST", limit=2)) == 1
+
+
+@pytest.mark.asyncio
+async def test_cancelled_delivery_stops_its_session_instead_of_leaking_a_slot():
+    broker = InMemoryBrokerClient()
+    await broker.enqueue("PREPROCESS_REQUEST", {
+        "message_type": "PREPROCESS_REQUEST", "payload_version": "v2",
+        "trace_id": str(uuid4()), "attempt": 1, "video_ids": [str(uuid4())],
+        "issued_at": "2024-01-01T00:00:00Z",
+    })
+
+    def cancel(_):
+        raise asyncio.CancelledError
+
+    consumer = PipelineWorkerConsumer({MessageType.PREPROCESS_REQUEST: cancel})
+    async with asyncio.timeout(2):
+        with pytest.raises(ExceptionGroup) as caught:
+            await consumer.run_forever(broker, ["PREPROCESS_REQUEST"], poll_interval_sec=0.01)
+    assert any("Delivery cancelled" in str(error) for error in caught.value.exceptions)

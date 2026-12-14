@@ -4,9 +4,10 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from src.infra.ai.google_stt_adapter import TranscriptWordDTO
+from src.infra.queue.inmemory_broker import InMemoryBrokerClient
 from src.infra.db.models import (
     PipelineAudioPartModel,
     PipelineChunkWorkModel,
@@ -41,6 +42,7 @@ def _coordinator(session_factory, storage) -> TranscriptAssemblyCoordinator:
     return TranscriptAssemblyCoordinator(
         session_factory=session_factory,
         storage=storage,
+        publisher=InMemoryBrokerClient(),
         service=TranscriptAssemblyService(
             merge_service=TranscriptMergeService(),
             chunking_service=ChunkingService(
@@ -131,7 +133,7 @@ async def _complete_part(
         end_ms=time_range[1],
         stt_model_version="chirp_3",
         segments=(),
-        words=(word,),
+        words=() if word is None else (word,),
     )
     storage.objects[result_ref] = artifact.to_bytes()
     async with session_factory() as session:
@@ -143,19 +145,19 @@ async def _complete_part(
 
 
 @pytest.mark.asyncio
-async def test_recovery_assembles_committed_parts_exactly_once(session_factory):
+async def test_redelivery_assembles_committed_parts_exactly_once(session_factory):
     storage = InMemoryStorageClient()
     _, run_id, part_ids, ranges = await _seed_run(session_factory, storage)
     coordinator = _coordinator(session_factory, storage)
-    assert await coordinator.recover_pending(uuid4()) == 0
+    assert not (await coordinator.advance(pipeline_run_id=run_id, trace_id=uuid4())).advanced
     for index, part_id in enumerate(part_ids):
         await _complete_part(
             session_factory, storage, run_id=run_id, part_id=part_id,
             part_index=index, time_range=ranges[index],
             word=TranscriptWordDTO(f"{index}.", 4_000, 5_000),
         )
-    assert await coordinator.recover_pending(uuid4()) == 1
-    assert await coordinator.recover_pending(uuid4()) == 0
+    assert (await coordinator.advance(pipeline_run_id=run_id, trace_id=uuid4())).advanced
+    assert not (await coordinator.advance(pipeline_run_id=run_id, trace_id=uuid4())).advanced
     async with session_factory() as session:
         run = await session.get(PipelineRunModel, run_id)
         assert run.assembly_completed and run.next_part_index == 3
@@ -166,7 +168,7 @@ async def test_recovery_assembles_committed_parts_exactly_once(session_factory):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["DELETING", "FAILED"])
-async def test_recovery_skips_deleting_and_inactive_runs(session_factory, status):
+async def test_redelivery_skips_deleting_and_inactive_runs(session_factory, status):
     storage = InMemoryStorageClient()
     video_id, run_id, part_ids, ranges = await _seed_run(session_factory, storage)
     await _complete_part(
@@ -181,9 +183,7 @@ async def test_recovery_skips_deleting_and_inactive_runs(session_factory, status
             run.status = status
             run.is_active = False
     coordinator = _coordinator(session_factory, storage)
-    coordinator.advance = AsyncMock()
-    assert await coordinator.recover_pending(uuid4()) == 0
-    coordinator.advance.assert_not_awaited()
+    assert not (await coordinator.advance(pipeline_run_id=run_id, trace_id=uuid4())).advanced
 
 
 @pytest.mark.asyncio
@@ -201,8 +201,8 @@ async def test_assembly_failure_is_bounded_and_records_reason(
     delay = AsyncMock()
     monkeypatch.setattr("src.infra.db.transcript_assembly.asyncio.sleep", delay)
     coordinator = _coordinator(session_factory, storage)
-    assert await coordinator.recover_pending(uuid4()) == 0
-    assert await coordinator.recover_pending(uuid4()) == 0
+    assert not (await coordinator.advance(pipeline_run_id=run_id, trace_id=uuid4())).advanced
+    assert not (await coordinator.advance(pipeline_run_id=run_id, trace_id=uuid4())).advanced
     assert storage.download_object.await_count == attempts
     assert [call.args[0] for call in delay.await_args_list] == [1, 2][:attempts - 1]
     async with session_factory() as session:
@@ -293,7 +293,7 @@ async def test_out_of_order_parts_advance_only_contiguous_cursor(session_factory
     assert run.next_part_index == 3
     assert run.assembly_completed is True
     assert [segment.text for segment in segments] == ["zero.", "one.", "two."]
-    assert [chunk.enrichment_status for chunk in chunks] == ["READY", "READY"]
+    assert [chunk.enrichment_status for chunk in chunks] == ["DISPATCHED", "DISPATCHED"]
     assert [chunk.frame_ref for chunk in chunks] == [
         "frames/frame-0.jpg",
         "frames/frame-1.jpg",
@@ -349,15 +349,15 @@ async def test_cursor_conflict_reloads_latest_snapshot_and_completes(
     persist_a_original = coordinator_a._persist
     persist_b_original = coordinator_b._persist
 
-    async def persist_a(snapshot, progress, target, work_id):
+    async def persist_a(snapshot, progress, target, work_id, trace_id):
         a_persist_ready.set()
         await release_a.wait()
-        return await persist_a_original(snapshot, progress, target, work_id)
+        return await persist_a_original(snapshot, progress, target, work_id, trace_id)
 
-    async def persist_b(snapshot, progress, target, work_id):
+    async def persist_b(snapshot, progress, target, work_id, trace_id):
         b_persist_ready.set()
         await release_b.wait()
-        return await persist_b_original(snapshot, progress, target, work_id)
+        return await persist_b_original(snapshot, progress, target, work_id, trace_id)
 
     monkeypatch.setattr(coordinator_a, "_persist", persist_a)
     monkeypatch.setattr(coordinator_b, "_persist", persist_b)
@@ -417,7 +417,7 @@ async def test_cursor_conflict_reloads_latest_snapshot_and_completes(
     assert run.assembly_completed is True
     assert [chunk.chunk_index for chunk in chunks] == list(range(len(chunks)))
     assert chunks
-    assert all(chunk.enrichment_status == "READY" for chunk in chunks)
+    assert all(chunk.enrichment_status == "DISPATCHED" for chunk in chunks)
     assert all(chunk.frame_ref is not None for chunk in chunks)
 
 
@@ -458,3 +458,27 @@ async def test_deleting_video_does_not_advance_assembly_cursor(session_factory) 
     assert decision.advanced is False
     assert run is not None and run.next_part_index == 0
     assert chunk_count == 0
+
+
+@pytest.mark.parametrize("missing", ["speech", "frames"])
+async def test_empty_final_result_cannot_leave_an_active_run_without_messages(session_factory, missing):
+    storage = InMemoryStorageClient()
+    video_id, run_id, part_ids, ranges = await _seed_run(session_factory, storage)
+    if missing == "frames":
+        async with session_factory.begin() as session:
+            await session.execute(delete(PipelineFrameCandidateModel))
+    for index, part_id in enumerate(part_ids):
+        await _complete_part(
+            session_factory, storage, run_id=run_id, part_id=part_id,
+            part_index=index, time_range=ranges[index],
+            word=None if missing == "speech" else TranscriptWordDTO(f"{index}.", 4_000, 5_000),
+        )
+    decision = await _coordinator(session_factory, storage).advance(pipeline_run_id=run_id, trace_id=uuid4())
+    assert decision.reason == "failed"
+    async with session_factory() as session:
+        video = await session.get(VideoModel, video_id)
+        assert (video.status, video.failed_stage, video.failure_code) == (
+            "FAILED", "ASSEMBLE_CHUNKS", "InvalidStageInput",
+        )
+        assert not (await session.get(PipelineRunModel, run_id)).is_active
+        assert not await session.scalar(select(func.count()).select_from(PipelineChunkWorkModel))

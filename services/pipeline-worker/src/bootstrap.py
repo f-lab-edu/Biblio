@@ -1,17 +1,20 @@
 """Production dependency assembly for the pipeline worker.
 
 Builds all real adapters, repositories, use cases, and the consumer,
-then returns a ConsumerBootstrap that runs forever.
+then runs the selected queues until shutdown or loss of the owning session.
 """
 
 import asyncio
 import signal
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 
-import asyncpg
+from sqlalchemy import event
+from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
+from src.config.settings import Settings
 from src.infra.ai.embedding_client import EmbeddingClient
 from src.infra.ai.gemini_vision_adapter import GeminiVisionAdapter
 from src.infra.ai.google_stt_adapter import GoogleSTTAdapter
@@ -21,17 +24,17 @@ from src.infra.db.embedding_repository import SqlAlchemyEmbeddingRepository
 from src.infra.db.enrichment_repository import SqlAlchemyEnrichmentRepository
 from src.infra.db.normalization_repository import NormalizationRepository
 from src.infra.db.pipeline_work_repository import PipelineWorkRepository
-from src.infra.db.pipeline_dispatch_unit_of_work import (
-    SqlAlchemyPipelineDispatchUnitOfWork,
-)
 from src.infra.db.release_repository import ReleaseContextRepository
 from src.infra.db.stage_message_guard import SqlAlchemyStageMessageClaimer
+from src.infra.db.stage_publisher import TransactionBoundPublisher
 from src.infra.db.transcript_assembly import TranscriptAssemblyCoordinator
 from src.infra.db.transcription_repository import TranscriptionRepository
 from src.infra.db.video_repository import VideoRepository
 from src.infra.media.ffmpeg_client import FFmpegClient
 from src.infra.media.youtube_downloader import YtDlpYoutubeDownloader
+from src.infra.queue.broker import BrokerClient
 from src.infra.queue.consumer import (
+    MessageHandler,
     PipelineWorkerConsumer,
     StageDispatchContext,
     StageHandlerResult,
@@ -39,24 +42,19 @@ from src.infra.queue.consumer import (
 from src.infra.queue.inmemory_broker import InMemoryBrokerClient
 from src.infra.queue.pgmq_client import PGMQBrokerClient
 from src.infra.queue.transactional_pgmq import TransactionalPGMQPublisher
+from src.infra.queue.worker_session import WorkerSession
 from src.infra.storage.gcs_client import GCSStorageClient
-from src.config.settings import Settings
 from src.schemas.messages import (
-    EmbedBatchMessage,
-    EnrichChunkMessage,
+    STAGE_MESSAGE_MODELS,
+    AssembleChunksMessage,
+    MessageEnvelope,
     MessageType,
     NormalizeVideoMessage,
-    TranscribePartMessage,
 )
 from src.services.chunking_service import ChunkingService
 from src.services.embedding_service import EmbeddingBatchService
 from src.services.enrichment_service import EnrichmentService
 from src.services.normalization_service import NormalizationService
-from src.services.pipeline_recovery import (
-    PipelineRecoveryCoordinator,
-    StageRecoveryPolicy,
-)
-from src.services.pipeline_work_scheduler import PipelineWorkScheduler
 from src.services.stage_delivery import execute_stage
 from src.services.transcript_merge_service import TranscriptMergeService
 from src.services.transcript_assembly_service import TranscriptAssemblyService
@@ -69,28 +67,15 @@ from src.utils.logging import get_logger
 from src.utils.workdir import WorkdirManager
 
 QUEUE_NAMES = [mt.value for mt in MessageType]
-CONSUMER_QUEUE_NAMES = [
-    MessageType.PREPROCESS_REQUEST.value,
-    MessageType.NORMALIZE_VIDEO.value,
-    MessageType.TRANSCRIBE_PART.value,
-    MessageType.ENRICH_CHUNK.value,
-    MessageType.EMBED_BATCH.value,
-    MessageType.DELETE_REQUEST.value,
-    MessageType.PROJECT_DELETE_REQUEST.value,
-]
-STAGE_QUEUE_NAMES = [
-    MessageType.NORMALIZE_VIDEO.value,
-    MessageType.TRANSCRIBE_PART.value,
-    MessageType.ENRICH_CHUNK.value,
-    MessageType.EMBED_BATCH.value,
-]
+STAGE_QUEUE_NAMES = [stage.value for stage in STAGE_MESSAGE_MODELS]
 
 
-def consumer_loop_specs(settings: Settings) -> tuple[tuple[str, int], ...]:
+def global_limits(settings: Settings) -> tuple[tuple[str, int], ...]:
     return (
-        (MessageType.PREPROCESS_REQUEST.value, 1),
+        (MessageType.PREPROCESS_REQUEST.value, settings.preprocess_concurrency),
         (MessageType.NORMALIZE_VIDEO.value, settings.normalization_concurrency),
         (MessageType.TRANSCRIBE_PART.value, settings.stt_part_concurrency),
+        (MessageType.ASSEMBLE_CHUNKS.value, settings.assembly_concurrency),
         (MessageType.ENRICH_CHUNK.value, settings.enrichment_concurrency),
         (MessageType.EMBED_BATCH.value, settings.embedding_concurrency),
         (MessageType.DELETE_REQUEST.value, 1),
@@ -98,16 +83,21 @@ def consumer_loop_specs(settings: Settings) -> tuple[tuple[str, int], ...]:
     )
 
 
+def consumer_loop_specs(settings: Settings) -> tuple[tuple[str, int], ...]:
+    return tuple(
+        (queue, min(limit, settings.worker_local_concurrency))
+        for queue, limit in global_limits(settings)
+        if settings.worker_queues is None or queue in settings.worker_queues
+    )
+
+
 @dataclass(slots=True)
 class ProductionContext:
     engine: AsyncEngine
-    pgmq_pool: Any | None
     closers: tuple[Any, ...] = ()
 
     async def cleanup(self) -> None:
         await self.engine.dispose()
-        if self.pgmq_pool is not None:
-            await self.pgmq_pool.close()
         for closer in self.closers:
             aclose = getattr(closer, "aclose", None)
             if aclose is not None:
@@ -121,388 +111,345 @@ def _to_asyncpg_dsn(database_url: str) -> str:
     return database_url
 
 
-def _validate_recovery_timeouts(
-    *,
-    stale_processing_reclaim_sec: int,
-    queue_visibility_timeout_sec: int,
-) -> None:
-    if stale_processing_reclaim_sec >= queue_visibility_timeout_sec:
-        raise ValueError(
-            "STALE_PROCESSING_RECLAIM_SEC must be less than "
-            "QUEUE_VISIBILITY_TIMEOUT_SEC"
+class WorkerHandlers:
+    """Construct resources only for the queues served by this replica."""
+
+    def __init__(
+        self, settings: Settings, sessions: async_sessionmaker, publisher: TransactionBoundPublisher,
+        context: ProductionContext,
+    ) -> None:
+        self.settings = settings
+        self.sessions = sessions
+        self.publisher = publisher
+        self.context = context
+
+    def build(self, specs: tuple[tuple[str, int], ...]) -> PipelineWorkerConsumer:
+        factories = {
+            MessageType.NORMALIZE_VIDEO: self._normalization,
+            MessageType.TRANSCRIBE_PART: self._transcription,
+            MessageType.ASSEMBLE_CHUNKS: self._assembly,
+            MessageType.ENRICH_CHUNK: self._enrichment,
+            MessageType.EMBED_BATCH: self._embedding,
+            MessageType.PREPROCESS_REQUEST: self._preprocess,
+            MessageType.DELETE_REQUEST: self._delete,
+            MessageType.PROJECT_DELETE_REQUEST: self._delete_project,
+        }
+        return PipelineWorkerConsumer(
+            {MessageType(name): factories[MessageType(name)]() for name, _ in specs},
+            stage_message_claimer=SqlAlchemyStageMessageClaimer(self.sessions),
         )
 
+    @cached_property
+    def storage(self) -> GCSStorageClient:
+        from google.cloud import storage as gcs_storage
 
-def _queue_visibility_timeouts(settings: Settings) -> dict[str, int]:
-    return {
-        MessageType.PREPROCESS_REQUEST.value: settings.queue_visibility_timeout_sec,
-        MessageType.NORMALIZE_VIDEO.value: (
-            settings.normalization_queue_visibility_timeout_sec
-        ),
-        MessageType.TRANSCRIBE_PART.value: (
-            settings.transcription_queue_visibility_timeout_sec
-        ),
-        MessageType.ENRICH_CHUNK.value: (
-            settings.enrichment_queue_visibility_timeout_sec
-        ),
-        MessageType.EMBED_BATCH.value: settings.embedding_queue_visibility_timeout_sec,
-        MessageType.DELETE_REQUEST.value: settings.delete_queue_visibility_timeout_sec,
-        MessageType.PROJECT_DELETE_REQUEST.value: settings.delete_queue_visibility_timeout_sec,
-    }
+        gcs_client = gcs_storage.Client(project=self.settings.gcp_project_id)
+        return GCSStorageClient(
+            bucket_factory=lambda: gcs_client.bucket(self.settings.gcs_video_bucket_name),
+            bucket_name=self.settings.gcs_video_bucket_name,
+        )
 
+    @cached_property
+    def videos(self) -> VideoRepository:
+        return VideoRepository(self.sessions, self.settings.stale_processing_reclaim_sec)
 
-async def _ensure_pgmq_queues(pool: Any, queue_names: list[str]) -> None:
-    async with pool.acquire() as conn:
-        for name in queue_names:
-            try:
-                await conn.execute("SELECT pgmq.create($1)", name)
-            except asyncpg.UniqueViolationError:
-                pass
+    @cached_property
+    def work(self) -> PipelineWorkRepository:
+        return PipelineWorkRepository(self.sessions, self.publisher)
+
+    @cached_property
+    def delete_video(self) -> DeleteVideoUseCase:
+        return DeleteVideoUseCase(
+            video_repository=self.videos,
+            artifact_repository=ArtifactRepository(self.sessions),
+            storage_client=self.storage,
+            pipeline_work_repository=self.work,
+        )
+
+    def _delete(self) -> MessageHandler:
+        return lambda envelope: self.delete_video.execute(
+            video_ids=[str(key) for key in envelope.video_ids], trace_id=str(envelope.trace_id),
+        )
+
+    def _delete_project(self) -> MessageHandler:
+        delete = DeleteProjectUseCase(
+            video_repository=self.videos, delete_video_use_case=self.delete_video,
+            session_factory=self.sessions,
+        )
+        return lambda envelope: delete.execute(
+            project_id=str(envelope.project_id), trace_id=str(envelope.trace_id),
+        )
+
+    def _preprocess(self) -> MessageHandler:
+        youtube_downloader = YtDlpYoutubeDownloader(
+            max_duration_sec=self.settings.youtube_max_duration_sec,
+            max_filesize_bytes=self.settings.youtube_max_filesize_bytes,
+            max_height=self.settings.youtube_max_height,
+            timeout_sec=self.settings.download_timeout_sec,
+            proxy_url=self.settings.youtube_proxy_url,
+        )
+        start = StartPipelineUseCase(
+            video_repository=self.videos, work_repository=self.work, storage=self.storage,
+            youtube_downloader=youtube_downloader, workdirs=WorkdirManager(),
+            delete_video=self.delete_video, pipeline_version=self.settings.pipeline_version,
+        )
+
+        async def preprocess(envelope: MessageEnvelope) -> None:
+            for video_id in envelope.video_ids or ():
+                await start.execute(video_id=str(video_id), trace_id=str(envelope.trace_id))
+
+        return preprocess
+
+    def _normalization(self) -> MessageHandler:
+        normalization_repository = NormalizationRepository(
+            session_factory=self.sessions,
+            publisher=self.publisher,
+        )
+        normalization_service = NormalizationService(
+            media=FFmpegClient(),
+            storage=self.storage,
+            repository=normalization_repository,
+            workdirs=WorkdirManager(),
+            part_duration_ms=self.settings.audio_part_duration_sec * 1000,
+            overlap_ms=self.settings.audio_part_overlap_sec * 1000,
+            frame_interval_ms=self.settings.frame_candidate_interval_sec * 1000,
+            frame_max_width=self.settings.frame_candidate_max_width,
+            frame_extraction_concurrency=self.settings.frame_extraction_concurrency,
+            stt_model_version=self.settings.stt_model_version or "chirp_2",
+            signed_url_ttl_sec=self.settings.normalization_signed_url_ttl_sec,
+        )
+
+        async def normalize_video(context: StageDispatchContext) -> StageHandlerResult:
+            message = context.message
+            if not isinstance(message, NormalizeVideoMessage):
+                raise TypeError("NORMALIZE_VIDEO handler received a different message type")
+            return await execute_stage(
+                context,
+                max_delivery_attempts=self.settings.stage_max_delivery_attempts,
+                execute=lambda: normalization_service.execute(message),
+                fail=normalization_repository.fail,
+            )
+
+        return normalize_video
+
+    def _transcription(self) -> MessageHandler:
+        stt_callable = build_stt_callable(
+            project_id=self.settings.gcp_project_id,
+            location=self.settings.stt_location,
+            recognizer=self.settings.stt_recognizer,
+            model=self.settings.stt_model_version or "chirp_2",
+            submit_timeout_sec=self.settings.stt_submit_timeout_sec,
+            operation_timeout_sec=self.settings.stt_operation_timeout_sec,
+        )
+        stt_adapter = GoogleSTTAdapter(
+            client=stt_callable,
+            max_retries=self.settings.max_retries,
+        )
+        transcription_repository = TranscriptionRepository(
+            session_factory=self.sessions,
+            publisher=self.publisher,
+        )
+        transcription_service = TranscriptionService(
+            repository=transcription_repository,
+            storage=self.storage,
+            stt=stt_adapter,
+            max_delivery_attempts=self.settings.stage_max_delivery_attempts,
+            part_duration_ms=self.settings.audio_part_duration_sec * 1000,
+            overlap_ms=self.settings.audio_part_overlap_sec * 1000,
+        )
+        return transcription_service.execute
+
+    def _assembly(self) -> MessageHandler:
+        chunking_service = ChunkingService(
+            max_tokens=self.settings.chunk_max_tokens,
+            overlap_sentences=self.settings.chunk_overlap_sentences,
+        )
+        assembly_boundary = TranscriptAssemblyCoordinator(
+            session_factory=self.sessions,
+            storage=self.storage,
+            publisher=self.publisher,
+            service=TranscriptAssemblyService(
+                merge_service=TranscriptMergeService(),
+                chunking_service=chunking_service,
+            ),
+            target_provider=ReleaseContextRepository(self.sessions),
+            fallback_embedding_model_version=self.settings.embedding_model_version,
+            max_attempts=self.settings.stage_max_delivery_attempts,
+        )
+
+        async def assemble_chunks(context: StageDispatchContext) -> StageHandlerResult:
+            message = context.message
+            if not isinstance(message, AssembleChunksMessage):
+                raise TypeError("ASSEMBLE_CHUNKS handler received a different message type")
+            decision = await assembly_boundary.advance(
+                pipeline_run_id=message.pipeline_run_id, trace_id=message.trace_id,
+            )
+            if decision.reason == "failed":
+                return StageHandlerResult("FAILED", reason=decision.reason)
+            return StageHandlerResult("SUCCEEDED" if decision.advanced else "SKIPPED", reason=decision.reason)
+
+        return assemble_chunks
+
+    def _enrichment(self) -> MessageHandler:
+        vision_adapter = GeminiVisionAdapter(
+            project_id=self.settings.gcp_project_id,
+            location=self.settings.vision_location,
+            model=self.settings.vision_model,
+            timeout_sec=self.settings.vision_timeout_sec,
+            max_output_tokens=self.settings.vision_max_output_tokens,
+        )
+        self.context.closers += (vision_adapter,)
+        enrichment_repository = SqlAlchemyEnrichmentRepository(
+            session_factory=self.sessions,
+            publisher=self.publisher,
+            embedding_batch_size=self.settings.embedding_batch_size,
+        )
+        enrichment_service = EnrichmentService(
+            repository=enrichment_repository,
+            storage=self.storage,
+            vision=vision_adapter,
+            vision_max_retries=self.settings.max_retries,
+            max_delivery_attempts=self.settings.stage_max_delivery_attempts,
+        )
+        return enrichment_service.execute
+
+    def _embedding(self) -> MessageHandler:
+        embedding_client = EmbeddingClient(
+            base_url=self.settings.embedding_api_url,
+            timeout_sec=self.settings.embedding_timeout_sec,
+            max_retries=self.settings.max_retries,
+            model_version=self.settings.embedding_model_version,
+        )
+        self.context.closers += (embedding_client,)
+        embedding_repository = SqlAlchemyEmbeddingRepository(session_factory=self.sessions)
+        embedding_service = EmbeddingBatchService(
+            repository=embedding_repository,
+            embedding=embedding_client,
+            max_delivery_attempts=self.settings.stage_max_delivery_attempts,
+        )
+        return embedding_service.execute
 
 
 async def create_production_bootstrap(settings: Settings) -> None:
-    """Build all production dependencies and run the consumer loop forever."""
-    _validate_recovery_timeouts(
-        stale_processing_reclaim_sec=settings.stale_processing_reclaim_sec,
-        queue_visibility_timeout_sec=settings.queue_visibility_timeout_sec,
-    )
-    log = get_logger().bind(trace_id="-", video_id="-", user_id="-")
-
-    # --- DB ---
-    engine = create_async_engine(
-        settings.database_url,
-        future=True,
-        pool_pre_ping=True,
-    )
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
-    video_repo = VideoRepository(
-        session_factory,
-        settings.stale_processing_reclaim_sec,
-    )
-    artifact_repo = ArtifactRepository(session_factory)
-    release_context_repo = ReleaseContextRepository(session_factory)
-    stage_message_claimer = SqlAlchemyStageMessageClaimer(session_factory)
-    pipeline_work_repo = PipelineWorkRepository(session_factory)
-
-    consumer_specs = consumer_loop_specs(settings)
-    consumer_count = sum(concurrency for _, concurrency in consumer_specs)
-
-    # --- Broker ---
-    pgmq_pool = None
+    owner = None
     if settings.broker_type == "pgmq":
-        dsn = _to_asyncpg_dsn(settings.database_url)
-        pgmq_pool = await asyncpg.create_pool(
-            dsn=dsn,
-            min_size=2,
-            max_size=consumer_count + 2,
+        owner = await WorkerSession.open(
+            _to_asyncpg_dsn(settings.worker_owner_database_url or settings.database_url),
+            dict(global_limits(settings)),
+            db_budget=settings.worker_db_budget, pool_size=settings.worker_pool_size,
         )
-        await _ensure_pgmq_queues(pgmq_pool, QUEUE_NAMES)
-        broker = PGMQBrokerClient(pgmq_pool, _queue_visibility_timeouts(settings))
-        transactional_publisher = TransactionalPGMQPublisher()
-        log.info("broker=pgmq pool_size={}", consumer_count + 2)
+    try:
+        await _run_worker(settings, owner)
+    finally:
+        if owner is not None:
+            await owner.close()
+
+
+def build_worker_engine(url: str, pool_size: int) -> AsyncEngine:
+    engine = create_async_engine(
+        url, pool_size=pool_size, max_overflow=0,
+        connect_args={"server_settings": {"application_name": "pipeline-orm"}},
+    )
+
+    @event.listens_for(engine.sync_engine, "checkout")
+    def check_connection(connection, _record, _proxy) -> None:
+        # asyncpg receives backend termination asynchronously, without a SQL ping per checkout.
+        if connection.driver_connection.is_closed():
+            raise DisconnectionError("Pipeline ORM connection closed")
+
+    return engine
+
+
+async def _run_worker(settings: Settings, owner: WorkerSession | None) -> None:
+    engine = build_worker_engine(settings.database_url, settings.worker_pool_size)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    context = ProductionContext(engine)
+    if owner is not None:
+        broker = PGMQBrokerClient(owner)
+        publisher = TransactionalPGMQPublisher()
     else:
         broker = InMemoryBrokerClient()
-        transactional_publisher = broker
-        log.info("broker=inmemory")
+        publisher = broker
+    try:
+        specs = consumer_loop_specs(settings)
+        consumer = WorkerHandlers(settings, sessions, publisher, context).build(specs)
+        await _serve(settings, consumer, broker, owner, sessions)
+    finally:
+        await context.cleanup()
 
-    # --- Storage ---
-    from google.cloud import storage as gcs_storage
 
-    gcs_client = gcs_storage.Client(project=settings.gcp_project_id)
-    storage_client = GCSStorageClient(
-        bucket_factory=lambda: gcs_client.bucket(settings.gcs_video_bucket_name),
-        bucket_name=settings.gcs_video_bucket_name,
-    )
-
-    # --- STT ---
-    stt_callable = build_stt_callable(
-        project_id=settings.gcp_project_id,
-        location=settings.stt_location,
-        recognizer=settings.stt_recognizer,
-        model=settings.stt_model_version or "chirp_2",
-        submit_timeout_sec=settings.stt_submit_timeout_sec,
-        operation_timeout_sec=settings.stt_operation_timeout_sec,
-    )
-    stt_adapter = GoogleSTTAdapter(
-        client=stt_callable,
-        max_retries=settings.max_retries,
-    )
-
-    # --- Vision ---
-    vision_adapter = GeminiVisionAdapter(
-        project_id=settings.gcp_project_id,
-        location=settings.vision_location,
-        model=settings.vision_model,
-        timeout_sec=settings.vision_timeout_sec,
-        max_output_tokens=settings.vision_max_output_tokens,
-    )
-
-    # --- Embedding ---
-    embedding_client = EmbeddingClient(
-        base_url=settings.embedding_api_url,
-        timeout_sec=settings.embedding_timeout_sec,
-        max_retries=settings.max_retries,
-        model_version=settings.embedding_model_version,
-    )
-    ctx = ProductionContext(
-        engine=engine,
-        pgmq_pool=pgmq_pool,
-        closers=(vision_adapter, embedding_client),
-    )
-
-    # --- Services ---
-    ffmpeg_client = FFmpegClient()
-    youtube_downloader = YtDlpYoutubeDownloader(
-        max_duration_sec=settings.youtube_max_duration_sec,
-        max_filesize_bytes=settings.youtube_max_filesize_bytes,
-        max_height=settings.youtube_max_height,
-        timeout_sec=settings.download_timeout_sec,
-        proxy_url=settings.youtube_proxy_url,
-    )
-    workdir_manager = WorkdirManager()
-    chunking_service = ChunkingService(
-        max_tokens=settings.chunk_max_tokens,
-        overlap_sentences=settings.chunk_overlap_sentences,
-    )
-    scheduler = PipelineWorkScheduler(
-        SqlAlchemyPipelineDispatchUnitOfWork(
-            session_factory,
-            transactional_publisher,
-            embedding_batch_size=settings.embedding_batch_size,
-        )
-    )
-    assembly_boundary = TranscriptAssemblyCoordinator(
-        session_factory=session_factory,
-        storage=storage_client,
-        service=TranscriptAssemblyService(
-            merge_service=TranscriptMergeService(),
-            chunking_service=chunking_service,
-        ),
-        target_provider=release_context_repo,
-        fallback_embedding_model_version=settings.embedding_model_version,
-        max_attempts=settings.stage_max_delivery_attempts,
-    )
-    normalization_repository = NormalizationRepository(
-        session_factory=session_factory,
-        publisher=transactional_publisher,
-        scheduler=scheduler,
-        stt_capacity=settings.stt_part_concurrency,
-        normalization_capacity=settings.normalization_concurrency,
-    )
-    normalization_service = NormalizationService(
-        media=ffmpeg_client,
-        storage=storage_client,
-        repository=normalization_repository,
-        workdirs=workdir_manager,
-        part_duration_ms=settings.audio_part_duration_sec * 1000,
-        overlap_ms=settings.audio_part_overlap_sec * 1000,
-        frame_interval_ms=settings.frame_candidate_interval_sec * 1000,
-        frame_max_width=settings.frame_candidate_max_width,
-        frame_extraction_concurrency=settings.frame_extraction_concurrency,
-        stt_model_version=settings.stt_model_version or "chirp_2",
-        signed_url_ttl_sec=settings.normalization_signed_url_ttl_sec,
-        assembly_boundary=assembly_boundary,
-    )
-    transcription_repository = TranscriptionRepository(
-        session_factory=session_factory,
-        publisher=transactional_publisher,
-        scheduler=scheduler,
-        stt_capacity=settings.stt_part_concurrency,
-        assembly_boundary=assembly_boundary,
-    )
-    transcription_service = TranscriptionService(
-        repository=transcription_repository,
-        storage=storage_client,
-        stt=stt_adapter,
-        max_delivery_attempts=settings.stage_max_delivery_attempts,
-        part_duration_ms=settings.audio_part_duration_sec * 1000,
-        overlap_ms=settings.audio_part_overlap_sec * 1000,
-    )
-    enrichment_repository = SqlAlchemyEnrichmentRepository(
-        session_factory=session_factory,
-        publisher=transactional_publisher,
-        scheduler=scheduler,
-        enrichment_capacity=settings.enrichment_concurrency,
-        embedding_capacity=settings.embedding_concurrency,
-        embedding_batch_size=settings.embedding_batch_size,
-    )
-    enrichment_service = EnrichmentService(
-        repository=enrichment_repository,
-        storage=storage_client,
-        vision=vision_adapter,
-        vision_max_retries=settings.max_retries,
-        max_delivery_attempts=settings.stage_max_delivery_attempts,
-    )
-    embedding_repository = SqlAlchemyEmbeddingRepository(
-        session_factory=session_factory,
-        publisher=transactional_publisher,
-        scheduler=scheduler,
-        embedding_capacity=settings.embedding_concurrency,
-        embedding_batch_size=settings.embedding_batch_size,
-    )
-    embedding_service = EmbeddingBatchService(
-        repository=embedding_repository,
-        embedding=embedding_client,
-        max_delivery_attempts=settings.stage_max_delivery_attempts,
-    )
-
-    delete_uc = DeleteVideoUseCase(
-        video_repository=video_repo,
-        artifact_repository=artifact_repo,
-        storage_client=storage_client,
-        pipeline_work_repository=pipeline_work_repo,
-    )
-    start_pipeline_uc = StartPipelineUseCase(
-        video_repository=video_repo,
-        work_repository=pipeline_work_repo,
-        scheduler=scheduler,
-        storage=storage_client,
-        youtube_downloader=youtube_downloader,
-        workdirs=workdir_manager,
-        delete_video=delete_uc,
-        pipeline_version=settings.pipeline_version,
-        normalization_capacity=settings.normalization_concurrency,
-    )
-    delete_project_uc = DeleteProjectUseCase(
-        video_repository=video_repo,
-        delete_video_use_case=delete_uc,
-        session_factory=session_factory,
-    )
-
-    # --- Consumer ---
-    async def normalize_video(context: StageDispatchContext) -> StageHandlerResult:
-        message = context.message
-        if not isinstance(message, NormalizeVideoMessage):
-            raise TypeError("NORMALIZE_VIDEO handler received a different message type")
-        return await execute_stage(
-            context,
-            max_delivery_attempts=settings.stage_max_delivery_attempts,
-            execute=lambda: normalization_service.execute(message),
-            fail=normalization_repository.fail,
-        )
-
-    async def transcribe_part(context: StageDispatchContext) -> StageHandlerResult:
-        if not isinstance(context.message, TranscribePartMessage):
-            raise TypeError("TRANSCRIBE_PART handler received a different message type")
-        return await transcription_service.execute(context)
-
-    async def enrich_chunk(context: StageDispatchContext) -> StageHandlerResult:
-        if not isinstance(context.message, EnrichChunkMessage):
-            raise TypeError("ENRICH_CHUNK handler received a different message type")
-        return await enrichment_service.execute(context)
-
-    async def embed_batch(context: StageDispatchContext) -> StageHandlerResult:
-        if not isinstance(context.message, EmbedBatchMessage):
-            raise TypeError("EMBED_BATCH handler received a different message type")
-        return await embedding_service.execute(context)
-
-    consumer = PipelineWorkerConsumer(
-        {
-            MessageType.PREPROCESS_REQUEST: lambda envelope: start_pipeline_uc.execute(
-                video_id=str(envelope.video_ids[0]),
-                trace_id=str(envelope.trace_id),
-            ),
-            MessageType.NORMALIZE_VIDEO: normalize_video,
-            MessageType.TRANSCRIBE_PART: transcribe_part,
-            MessageType.ENRICH_CHUNK: enrich_chunk,
-            MessageType.EMBED_BATCH: embed_batch,
-            MessageType.DELETE_REQUEST: lambda envelope: delete_uc.execute(
-                video_ids=[str(video_id) for video_id in envelope.video_ids],
-                trace_id=str(envelope.trace_id),
-            ),
-            MessageType.PROJECT_DELETE_REQUEST: lambda envelope: delete_project_uc.execute(
-                project_id=str(envelope.project_id),
-                trace_id=str(envelope.trace_id),
-            ),
-        },
-        stage_message_claimer=stage_message_claimer,
-    )
-
-    log.info(
-        "pipeline worker ready consumers={} queues={} stt_model={} embedding_model={}",
-        consumer_count,
-        CONSUMER_QUEUE_NAMES,
-        settings.stt_model_version,
-        settings.embedding_model_version,
-    )
-
-    # --- Run ---
-    sampler_coroutines = performance_sampler_coroutines(
-        pgmq_pool=pgmq_pool,
-        queue_names=STAGE_QUEUE_NAMES,
-        stage_session_factory=session_factory,
-        queue_interval_seconds=settings.queue_sample_interval_sec,
-        process_interval_seconds=settings.worker_process_sample_interval_sec,
-    )
-    recovery = PipelineRecoveryCoordinator(
-        repository=pipeline_work_repo,
-        scheduler=scheduler,
-        recover_assembly=assembly_boundary.recover_pending,
-        policies=(
-            StageRecoveryPolicy(
-                "NORMALIZE_VIDEO",
-                settings.normalization_concurrency,
-                settings.normalization_queue_visibility_timeout_sec,
-            ),
-            StageRecoveryPolicy(
-                "TRANSCRIBE_PART",
-                settings.stt_part_concurrency,
-                settings.transcription_queue_visibility_timeout_sec,
-            ),
-            StageRecoveryPolicy(
-                "ENRICH_CHUNK",
-                settings.enrichment_concurrency,
-                settings.enrichment_queue_visibility_timeout_sec,
-            ),
-            StageRecoveryPolicy(
-                "EMBED_BATCH",
-                settings.embedding_concurrency,
-                settings.embedding_queue_visibility_timeout_sec,
-            ),
-        ),
-    )
-    stop_event = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    installed_signals: list[signal.Signals] = []
-    for shutdown_signal in (signal.SIGTERM, signal.SIGINT):
-        try:
-            loop.add_signal_handler(shutdown_signal, stop_event.set)
-            installed_signals.append(shutdown_signal)
-        except (NotImplementedError, RuntimeError):
-            pass
-
-    consumer_tasks = [
+def _start_consumers(
+    consumer: PipelineWorkerConsumer, broker: BrokerClient, consumer_specs: tuple[tuple[str, int], ...],
+    poll_interval_sec: float, stop_event: asyncio.Event,
+) -> list[asyncio.Task[None]]:
+    return [
         asyncio.create_task(
             consumer.run_forever(
                 broker,
                 [queue_name],
-                poll_interval_sec=settings.poll_interval_sec,
+                concurrency=concurrency,
+                poll_interval_sec=poll_interval_sec,
                 stop_event=stop_event,
             )
         )
         for queue_name, concurrency in consumer_specs
-        for _ in range(concurrency)
     ]
+
+
+def _install_shutdown_signals(stop_event: asyncio.Event) -> list[signal.Signals]:
+    installed = []
+    loop = asyncio.get_running_loop()
+    for shutdown_signal in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(shutdown_signal, stop_event.set)
+            installed.append(shutdown_signal)
+        except (NotImplementedError, RuntimeError):
+            continue
+    return installed
+
+
+async def _serve(
+    settings: Settings, consumer: PipelineWorkerConsumer, broker: BrokerClient,
+    pgmq_pool: WorkerSession | None, session_factory: async_sessionmaker,
+) -> None:
+    log = get_logger().bind(trace_id="-", video_id="-", user_id="-")
+    consumer_specs = consumer_loop_specs(settings)
+    log.info("pipeline worker ready queues={}", consumer_specs)
+    sampler_coroutines = performance_sampler_coroutines(
+        pgmq_pool=pgmq_pool,
+        queue_names=[name for name, _ in consumer_specs if name in STAGE_QUEUE_NAMES],
+        stage_session_factory=session_factory,
+        queue_interval_seconds=settings.queue_sample_interval_sec,
+        process_interval_seconds=settings.worker_process_sample_interval_sec,
+    )
+    stop_event = asyncio.Event()
+    installed_signals = _install_shutdown_signals(stop_event)
+    consumer_tasks = _start_consumers(consumer, broker, consumer_specs, settings.poll_interval_sec, stop_event)
     background_tasks = [
         asyncio.create_task(coroutine) for coroutine in sampler_coroutines
     ]
-    background_tasks.append(
-        asyncio.create_task(
-            recovery.run_forever(
-                stop_event,
-                interval_sec=settings.recovery_scan_interval_sec,
-            )
-        )
-    )
+    if pgmq_pool is not None:
+        async def stop_on_disconnect() -> None:
+            await pgmq_pool.lost.wait()
+            stop_event.set()
+
+        background_tasks.append(asyncio.create_task(stop_on_disconnect()))
     try:
-        await stop_event.wait()
+        stopped = asyncio.create_task(stop_event.wait())
+        background_tasks.append(stopped)
+        done, _ = await asyncio.wait([stopped, *consumer_tasks], return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+        if pgmq_pool is not None and pgmq_pool.lost.is_set():
+            raise ConnectionError("Pipeline worker session lost")
     finally:
         stop_event.set()
+        for task in consumer_tasks:
+            task.cancel()
         await asyncio.gather(*consumer_tasks, return_exceptions=True)
         for task in background_tasks:
             task.cancel()
         await asyncio.gather(*background_tasks, return_exceptions=True)
         for shutdown_signal in installed_signals:
-            loop.remove_signal_handler(shutdown_signal)
-        await ctx.cleanup()
+            asyncio.get_running_loop().remove_signal_handler(shutdown_signal)
         log.info("pipeline worker shutdown complete")

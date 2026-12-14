@@ -6,16 +6,13 @@ from sqlalchemy import func, select
 
 from src.infra.db.models import (
     PipelineAudioPartModel,
+    PipelineFrameCandidateModel,
     PipelineRunModel,
     VideoModel,
 )
 from src.infra.db.normalization_repository import NormalizationRepository
-from src.infra.db.pipeline_dispatch_unit_of_work import (
-    SqlAlchemyPipelineDispatchUnitOfWork,
-)
 from src.schemas.messages import NormalizeVideoMessage
-from src.services.normalization_service import NormalizationPart
-from src.services.pipeline_work_scheduler import PipelineWorkScheduler
+from src.services.normalization_service import FrameCandidate, NormalizationPart
 
 
 class _RecordingPublisher:
@@ -60,14 +57,9 @@ async def _seed_running_normalization(session_factory):
 
 
 def _repository(session_factory, publisher) -> NormalizationRepository:
-    scheduler = PipelineWorkScheduler(
-        SqlAlchemyPipelineDispatchUnitOfWork(session_factory, publisher)
-    )
     return NormalizationRepository(
         session_factory=session_factory,
         publisher=publisher,
-        scheduler=scheduler,
-        stt_capacity=2,
     )
 
 
@@ -81,7 +73,7 @@ def _part() -> NormalizationPart:
 
 
 @pytest.mark.asyncio
-async def test_normalization_failure_checks_receipt_and_dispatches_next_video(session_factory):
+async def test_normalization_failure_checks_receipt_without_touching_other_videos(session_factory):
     video_id, run_id = await _seed_running_normalization(session_factory)
     _, next_run_id = await _seed_running_normalization(session_factory)
     async with session_factory.begin() as session:
@@ -103,8 +95,7 @@ async def test_normalization_failure_checks_receipt_and_dispatches_next_video(se
     )
     assert not await repository.fail(message, message_id=41, failure_code="STALE")
     assert await repository.fail(message, message_id=42, failure_code="TIMEOUT")
-    assert len(publisher.messages) == 1
-    assert publisher.messages[0][1]["pipeline_run_id"] == str(next_run_id)
+    assert not publisher.messages
     async with session_factory() as session:
         run = await session.get(PipelineRunModel, run_id)
         video = await session.get(VideoModel, video_id)
@@ -210,14 +201,7 @@ async def test_completion_requires_exact_artifact_counts(session_factory) -> Non
             total_frame_count=1,
         )
 
-    await repository.save_frame_candidate(
-        video_id=video_id,
-        pipeline_run_id=run_id,
-        frame_index=0,
-        timestamp_ms=30_000,
-        frame_gcs_path="artifacts/video/run/frame-candidates/frame-00000.jpg",
-    )
-
+    frames = [FrameCandidate(0, 30_000, "artifacts/video/run/frame-candidates/frame-00000.jpg")]
     with pytest.raises(
         RuntimeError,
         match="Cannot complete normalization with missing parts",
@@ -227,13 +211,17 @@ async def test_completion_requires_exact_artifact_counts(session_factory) -> Non
             pipeline_run_id=run_id,
             total_part_count=2,
             total_frame_count=1,
+            frames=frames,
         )
+    async with session_factory() as session:
+        assert not await session.scalar(select(PipelineFrameCandidateModel))
 
     completed = await repository.complete_normalization(
         video_id=video_id,
         pipeline_run_id=run_id,
         total_part_count=1,
         total_frame_count=1,
+        frames=frames,
     )
     async with session_factory() as session:
         run = await session.get(PipelineRunModel, run_id)
@@ -247,24 +235,21 @@ async def test_completion_requires_exact_artifact_counts(session_factory) -> Non
 async def test_frame_candidate_rejects_changed_index_identity(session_factory) -> None:
     video_id, run_id = await _seed_running_normalization(session_factory)
     repository = _repository(session_factory, _RecordingPublisher())
-    await repository.save_frame_candidate(
-        video_id=video_id,
-        pipeline_run_id=run_id,
-        frame_index=0,
-        timestamp_ms=30_000,
-        frame_gcs_path="artifacts/video/run/frame-candidates/frame-00000.jpg",
-    )
+    async with session_factory.begin() as session:
+        session.add(PipelineFrameCandidateModel(
+            frame_candidate_id=uuid4(), pipeline_run_id=run_id, frame_index=0,
+            timestamp_ms=30_000, frame_gcs_path="artifacts/video/run/frame-candidates/frame-00000.jpg",
+        ))
 
     with pytest.raises(
         RuntimeError,
         match="Frame candidate identity changed during retry",
     ):
-        await repository.save_frame_candidate(
+        await repository.complete_normalization(
+            total_part_count=1, total_frame_count=1,
             video_id=video_id,
             pipeline_run_id=run_id,
-            frame_index=0,
-            timestamp_ms=45_000,
-            frame_gcs_path="artifacts/video/run/frame-candidates/frame-00000-v2.jpg",
+            frames=[FrameCandidate(0, 45_000, "artifacts/video/run/frame-candidates/frame-00000-v2.jpg")],
         )
 
 
@@ -284,8 +269,15 @@ async def test_normalization_and_next_dispatch_rollback_together(session_factory
     )
     params = dict(
         video_id=video_id, pipeline_run_id=run_id,
-        total_part_count=1, total_frame_count=0, trace_id=trace_id,
+        total_part_count=1, total_frame_count=1, trace_id=trace_id,
+        frames=[FrameCandidate(0, 30_000, "frame.jpg")],
     )
+    async with session_factory.begin() as session:
+        part = await session.scalar(select(PipelineAudioPartModel).where(
+            PipelineAudioPartModel.pipeline_run_id == run_id
+        ))
+        part.status = "COMPLETED"
+        part.result_ref = "part-0.json"
     publisher.fail = True
     with pytest.raises(RuntimeError, match="pgmq send failed"):
         await repository.complete_normalization(**params)
@@ -294,9 +286,10 @@ async def test_normalization_and_next_dispatch_rollback_together(session_factory
         following = await session.get(PipelineRunModel, next_id)
         assert run.normalization_status == "RUNNING"
         assert following.normalization_status == "READY"
+        assert not await session.scalar(select(PipelineFrameCandidateModel))
     publisher.fail = False
     assert await repository.complete_normalization(**params)
     queue, payload = publisher.messages[-1]
-    assert queue == "NORMALIZE_VIDEO"
-    assert payload["pipeline_run_id"] == str(next_id)
+    assert queue == "ASSEMBLE_CHUNKS"
+    assert payload["pipeline_run_id"] == str(run_id)
     assert payload["trace_id"] == str(trace_id)

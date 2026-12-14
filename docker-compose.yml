@@ -61,7 +61,7 @@ services:
       - ./services/core-api/.env
     environment:
       PORT: "8080"
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      DATABASE_URL: ${CORE_API_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}}
       GOOGLE_APPLICATION_CREDENTIALS: /creds/adc.json
       FIP_FEEDBACK_DELIVERY_URL: http://feedback-ingestion-pipeline:8080/feedback/events
     ports:
@@ -88,7 +88,7 @@ services:
     env_file:
       - ./services/pipeline-worker/.env
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      DATABASE_URL: ${PIPELINE_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}}
       EMBEDDING_API_URL: http://managed-embedding-endpoint:8000
       EMBEDDING_MODEL_VERSION: ${EMBEDDING_MODEL_VERSION:-BAAI/bge-m3}
       GOOGLE_APPLICATION_CREDENTIALS: /creds/adc.json

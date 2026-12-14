@@ -1,0 +1,130 @@
+"""A worker owns one PostgreSQL session and a fixed allocation of ORM connections."""
+import asyncio
+import json
+import secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import asyncpg
+
+from src.schemas.messages import MessageType
+
+
+class WorkerCapacityError(RuntimeError):
+    """Another worker already reserved the remaining database capacity."""
+
+
+class WorkerSession:
+    def __init__(self, connection: asyncpg.Connection, owner: int) -> None:
+        self._connection = connection
+        self._mutex = asyncio.Lock()
+        self.owner = owner
+        self.lost = asyncio.Event()
+        connection.add_termination_listener(lambda _: self.lost.set())
+
+    @classmethod
+    async def open(
+        cls, dsn: str, limits: dict[str, int], *, db_budget: int, pool_size: int,
+    ) -> "WorkerSession":
+        if not 0 < pool_size < db_budget or not limits:
+            raise ValueError("Worker database budget must cover the pool and its owner session")
+        if any(MessageType(name).value != name or limit < 1 for name, limit in limits.items()):
+            raise ValueError("Invalid consumer limits")
+        try:
+            connection = await asyncpg.connect(
+                dsn, timeout=10, command_timeout=10,
+                server_settings={"application_name": "pipeline-owner"},
+            )
+        except asyncpg.TooManyConnectionsError as error:
+            raise WorkerCapacityError("PostgreSQL refused another pipeline owner session") from error
+        owner = secrets.randbits(31)
+        try:
+            async with connection.transaction():
+                await connection.execute("SELECT pg_advisory_xact_lock(hashtext('pipeline_init'))")
+                server_limit = int(await connection.fetchval("SHOW max_connections"))
+                db_budget = min(db_budget, server_limit // 3)
+                await cls._configure(connection, limits, db_budget, pool_size)
+                await cls._reserve(connection, owner, db_budget // (pool_size + 1))
+            # A generic plan cached while PGMQ is empty can sort the entire next burst.
+            # Scope the index preference to this queue connection, outside the ORM pool.
+            await connection.execute("SET enable_seqscan = off")
+            return cls(connection, owner)
+        except BaseException:
+            await connection.close()
+            raise
+
+    @staticmethod
+    async def _reserve(connection: asyncpg.Connection, owner: int, workers: int) -> None:
+        acquired = await connection.fetchval(
+            "SELECT pg_try_advisory_lock(hashtext('pipeline_owner'), $1)", owner,
+        )
+        if not acquired or await connection.fetchval(
+            "SELECT EXISTS (SELECT FROM pipeline_consumer_slot WHERE owner=$1)", owner,
+        ):
+            raise WorkerCapacityError("Worker session identity collision")
+        for position in range(workers):
+            if await connection.fetchval(
+                "SELECT pg_try_advisory_lock(hashtext('pipeline_worker'), $1)", position,
+            ):
+                await connection.execute("SELECT pg_advisory_lock_shared(hashtext('pipeline_policy'))")
+                return
+        raise WorkerCapacityError("Pipeline database connection budget exhausted")
+
+    @staticmethod
+    async def _configure(
+        connection: asyncpg.Connection, limits: dict[str, int], budget: int, pool_size: int,
+    ) -> None:
+        policy = json.dumps(dict(queues=limits, budget=budget, pool_size=pool_size))
+        matches = await connection.fetchval(
+            "SELECT limits = $1::jsonb FROM pipeline_worker_policy WHERE singleton", policy,
+        )
+        if matches:
+            return
+        if not await connection.fetchval(
+            "SELECT pg_try_advisory_xact_lock(hashtext('pipeline_policy'))"
+        ):
+            raise ValueError("Inconsistent limits across live pipeline workers")
+        missing = await connection.fetch("""
+            SELECT queue FROM unnest($1::text[]) queue
+            WHERE to_regclass('pgmq.q_' || lower(queue)) IS NULL
+               OR to_regclass('pgmq.a_' || lower(queue)) IS NULL
+        """, list(limits))
+        for row in missing:
+            await connection.execute("SELECT pgmq.create($1)", row["queue"])
+        # Only a stopped fleet may change the policy. Make interrupted deliveries visible again.
+        interrupted = await connection.fetch(
+            "SELECT DISTINCT queue_name FROM pipeline_consumer_slot WHERE owner IS NOT NULL"
+        )
+        for row in interrupted:
+            name = MessageType(row["queue_name"]).value
+            # The next ordinary claim increments read_ct. A crash is not a business retry.
+            await connection.execute(f"""
+                UPDATE pgmq.q_{name.lower()} q
+                SET vt = statement_timestamp(), read_ct = greatest(q.read_ct - 1, 0)
+                FROM pipeline_consumer_slot s
+                WHERE s.queue_name = $1 AND s.message_id = q.msg_id AND s.owner IS NOT NULL
+            """, name)
+        await connection.execute("DELETE FROM pipeline_consumer_slot")
+        await connection.executemany("""
+            INSERT INTO pipeline_consumer_slot(queue_name, slot)
+            SELECT $1, generate_series(1, $2::integer)
+        """, limits.items())
+        await connection.execute("""
+            INSERT INTO pipeline_worker_policy(singleton, limits) VALUES (true, $1::jsonb)
+            ON CONFLICT (singleton) DO UPDATE SET limits = excluded.limits
+        """, policy)
+
+    @asynccontextmanager
+    async def acquire(self) -> AsyncIterator[asyncpg.Connection]:
+        async with self._mutex:
+            if self.lost.is_set():
+                raise ConnectionError("Pipeline worker session lost")
+            try:
+                yield self._connection
+            except BaseException:
+                # A lost reply may have committed a delivery. Fence all further use of this session.
+                self.lost.set()
+                raise
+
+    async def close(self) -> None:
+        await self._connection.close(timeout=5)

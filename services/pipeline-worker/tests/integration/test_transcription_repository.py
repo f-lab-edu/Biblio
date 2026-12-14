@@ -1,8 +1,7 @@
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
 
 from src.infra.ai.google_stt_adapter import (
     STTTranscriptionResult,
@@ -10,31 +9,22 @@ from src.infra.ai.google_stt_adapter import (
     TranscriptWordDTO,
 )
 from src.infra.db.models import PipelineAudioPartModel, PipelineRunModel, VideoModel
-from src.infra.db.pipeline_dispatch_unit_of_work import (
-    SqlAlchemyPipelineDispatchUnitOfWork,
-)
 from src.infra.db.transcription_repository import TranscriptionRepository
 from src.schemas.messages import MessageType, TranscribePartMessage
-from src.services.pipeline_work_scheduler import PipelineWorkScheduler
 from src.services.transcription_artifact import TranscriptionArtifact
 
 
-class _Publisher:
-    async def send(self, session, queue_name, payload) -> int:
-        del session, queue_name, payload
-        return 99
-
-
-class _AssemblyBoundary:
+class _AssemblyPublisher:
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
         self.seen_run_ids = []
 
-    async def advance(self, *, pipeline_run_id, trace_id) -> None:
-        del trace_id
-        self.seen_run_ids.append(pipeline_run_id)
+    async def send(self, session, queue_name, payload) -> int:
+        assert queue_name == "ASSEMBLE_CHUNKS"
+        self.seen_run_ids.append(UUID(payload["pipeline_run_id"]))
         if self.fail:
             raise RuntimeError("assembly boundary failed")
+        return 99
 
 
 async def _seed_running_part(session_factory):
@@ -110,23 +100,16 @@ def _artifact(message: TranscribePartMessage) -> TranscriptionArtifact:
 
 
 def _repository(session_factory, boundary) -> TranscriptionRepository:
-    publisher = _Publisher()
-    scheduler = PipelineWorkScheduler(
-        SqlAlchemyPipelineDispatchUnitOfWork(session_factory, publisher)
-    )
     return TranscriptionRepository(
         session_factory=session_factory,
-        publisher=publisher,
-        scheduler=scheduler,
-        stt_capacity=2,
-        assembly_boundary=boundary,
+        publisher=boundary,
     )
 
 
 @pytest.mark.asyncio
-async def test_completion_triggers_assembly_after_part_commit(session_factory) -> None:
+async def test_completion_publishes_assembly_with_part_commit(session_factory) -> None:
     message = await _seed_running_part(session_factory)
-    boundary = _AssemblyBoundary()
+    boundary = _AssemblyPublisher()
     repository = _repository(session_factory, boundary)
 
     decision = await repository.complete(
@@ -146,9 +129,9 @@ async def test_completion_triggers_assembly_after_part_commit(session_factory) -
 
 
 @pytest.mark.asyncio
-async def test_boundary_failure_keeps_completed_part_for_redelivery(session_factory) -> None:
+async def test_publish_failure_rolls_back_part_for_redelivery(session_factory) -> None:
     message = await _seed_running_part(session_factory)
-    repository = _repository(session_factory, _AssemblyBoundary(fail=True))
+    repository = _repository(session_factory, _AssemblyPublisher(fail=True))
 
     with pytest.raises(RuntimeError, match="assembly boundary failed"):
         await repository.complete(
@@ -161,14 +144,20 @@ async def test_boundary_failure_keeps_completed_part_for_redelivery(session_fact
     async with session_factory() as session:
         part = await session.get(PipelineAudioPartModel, message.audio_part_id)
     assert part is not None
-    assert part.status == "COMPLETED"
-    assert part.result_ref == "results/part-000.json"
+    assert part.status == "RUNNING"
+    assert part.result_ref is None
 
 
 @pytest.mark.asyncio
-async def test_deleting_video_cancels_returned_part_result(session_factory) -> None:
+@pytest.mark.parametrize("message_id, reason, expected_status", [
+    (41, "video_deleting", "CANCELLED"),
+    (40, "stale_message_id", "RUNNING"),
+])
+async def test_deleting_video_cancels_returned_part_result(
+    session_factory, message_id, reason, expected_status,
+) -> None:
     message = await _seed_running_part(session_factory)
-    boundary = _AssemblyBoundary()
+    boundary = _AssemblyPublisher()
     repository = _repository(session_factory, boundary)
     async with session_factory() as session:
         async with session.begin():
@@ -178,16 +167,16 @@ async def test_deleting_video_cancels_returned_part_result(session_factory) -> N
 
     decision = await repository.complete(
         message,
-        message_id=41,
+        message_id=message_id,
         result_ref="results/part-000.json",
         artifact=_artifact(message),
     )
 
     async with session_factory() as session:
         part = await session.get(PipelineAudioPartModel, message.audio_part_id)
-    assert decision == type(decision)(False, "video_deleting")
+    assert decision == type(decision)(False, reason)
     assert part is not None
-    assert part.status == "CANCELLED"
+    assert part.status == expected_status
     assert boundary.seen_run_ids == []
 
 
@@ -220,7 +209,7 @@ async def test_out_of_order_completion_preserves_each_part_result(
                     started_at=datetime.now(UTC),
                 )
             )
-    boundary = _AssemblyBoundary()
+    boundary = _AssemblyPublisher()
     repository = _repository(session_factory, boundary)
 
     second_decision = await repository.complete(
@@ -259,14 +248,13 @@ async def test_out_of_order_completion_preserves_each_part_result(
     assert second_part is not None and second_part.result_ref == "results/part-001.json"
     assert boundary.seen_run_ids == [
         first_message.pipeline_run_id,
-        first_message.pipeline_run_id,
     ]
 
 
 @pytest.mark.asyncio
 async def test_terminal_failure_fails_part_run_and_video(session_factory) -> None:
     message = await _seed_running_part(session_factory)
-    repository = _repository(session_factory, _AssemblyBoundary())
+    repository = _repository(session_factory, _AssemblyPublisher())
 
     failed = await repository.fail(
         message,
@@ -288,7 +276,7 @@ async def test_terminal_failure_fails_part_run_and_video(session_factory) -> Non
 @pytest.mark.asyncio
 async def test_terminal_failure_rejects_mismatched_part_identity(session_factory) -> None:
     message = await _seed_running_part(session_factory)
-    repository = _repository(session_factory, _AssemblyBoundary())
+    repository = _repository(session_factory, _AssemblyPublisher())
     mismatched_message = message.model_copy(update={"part_index": 1})
 
     failed = await repository.fail(

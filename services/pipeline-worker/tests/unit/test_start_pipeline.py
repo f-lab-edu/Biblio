@@ -25,7 +25,9 @@ class _Videos:
         failed_stage,
         failure_code,
         failure_trace_id,
+        expected_status,
     ) -> bool:
+        assert expected_status == self.video.status
         self.failure = (video_id, failed_stage, failure_code, failure_trace_id)
         return True
 
@@ -34,17 +36,9 @@ class _Work:
     def __init__(self) -> None:
         self.run_id = uuid4()
 
-    async def start_pipeline_run(self, _video_id, _pipeline_version):
+    async def start_pipeline_run(self, _video_id, _pipeline_version, *, trace_id):
+        self.trace_id = trace_id
         return SimpleNamespace(id=self.run_id)
-
-
-class _Scheduler:
-    def __init__(self) -> None:
-        self.calls = []
-
-    async def dispatch_ready_work(self, stage, capacity, *, trace_id):
-        self.calls.append((stage, capacity, trace_id))
-        return 1
 
 
 class _DeleteVideo:
@@ -54,19 +48,16 @@ class _DeleteVideo:
 
 def _build_use_case(*, video, storage, downloader, tmp_path):
     work = _Work()
-    scheduler = _Scheduler()
     use_case = StartPipelineUseCase(
         video_repository=_Videos(video),
         work_repository=work,
-        scheduler=scheduler,
         storage=storage,
         youtube_downloader=downloader,
         workdirs=WorkdirManager(base_dir=tmp_path),
         delete_video=_DeleteVideo(),
         pipeline_version="work-unit-v1",
-        normalization_capacity=1,
     )
-    return use_case, work, scheduler
+    return use_case, work
 
 
 @pytest.mark.asyncio
@@ -83,7 +74,7 @@ async def test_external_source_is_uploaded_before_normalization_dispatch(tmp_pat
     )
     storage = InMemoryStorageClient()
     downloader = InMemoryYoutubeDownloader(default_content=b"source")
-    use_case, work, scheduler = _build_use_case(
+    use_case, work = _build_use_case(
         video=video,
         storage=storage,
         downloader=downloader,
@@ -95,7 +86,7 @@ async def test_external_source_is_uploaded_before_normalization_dispatch(tmp_pat
     assert result.pipeline_run_id == work.run_id
     assert storage.objects[video.storage_path] == b"source"
     assert len(downloader.downloads) == 1
-    assert scheduler.calls == [("NORMALIZE_VIDEO", 1, trace_id)]
+    assert work.trace_id == trace_id
 
 
 @pytest.mark.asyncio
@@ -107,11 +98,11 @@ async def test_existing_external_source_is_reused(tmp_path) -> None:
         input_type="EXTERNAL_URL",
         source_url="https://youtube.test/watch?v=1",
         storage_path=f"videos/{video_id}/source.mp4",
-        status="PROCESSING",
+        status="PENDING",
     )
     storage = InMemoryStorageClient({video.storage_path: b"existing"})
     downloader = InMemoryYoutubeDownloader()
-    use_case, _, _ = _build_use_case(
+    use_case, _ = _build_use_case(
         video=video,
         storage=storage,
         downloader=downloader,
@@ -139,13 +130,11 @@ async def test_external_source_failure_marks_video_failed(tmp_path) -> None:
     use_case = StartPipelineUseCase(
         video_repository=videos,
         work_repository=_Work(),
-        scheduler=_Scheduler(),
         storage=InMemoryStorageClient(),
         youtube_downloader=InMemoryYoutubeDownloader(),
         workdirs=WorkdirManager(base_dir=tmp_path),
         delete_video=_DeleteVideo(),
         pipeline_version="work-unit-v1",
-        normalization_capacity=1,
     )
 
     result = await use_case.execute(video_id=str(video_id), trace_id=str(trace_id))
@@ -153,3 +142,21 @@ async def test_external_source_failure_marks_video_failed(tmp_path) -> None:
     assert result.action == "failed"
     assert videos.failure is not None
     assert videos.failure[1] == "DOWNLOAD"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["PROCESSING", "READY", "FAILED"])
+async def test_redelivery_never_downloads_an_already_started_video(tmp_path, status):
+    video = VideoRecord(
+        id=uuid4(), user_id=uuid4(), input_type="EXTERNAL_URL", storage_path="video/source.mp4",
+        source_url="https://youtube.test/watch?v=1", status=status,
+    )
+    downloader = InMemoryYoutubeDownloader(default_content=b"source")
+    use_case, _ = _build_use_case(
+        video=video, storage=InMemoryStorageClient(), downloader=downloader, tmp_path=tmp_path,
+    )
+
+    result = await use_case.execute(video_id=str(video.id), trace_id=str(uuid4()))
+
+    assert result.action == "skipped"
+    assert not downloader.downloads

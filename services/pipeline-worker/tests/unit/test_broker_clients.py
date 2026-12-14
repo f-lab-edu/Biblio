@@ -1,10 +1,13 @@
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import AsyncMock
 
+import asyncpg
 import pytest
 
 from src.infra.queue.inmemory_broker import InMemoryBrokerClient
 from src.infra.queue.pgmq_client import PGMQBrokerClient
+from src.infra.queue.worker_session import WorkerCapacityError, WorkerSession
 
 
 class _FakeConnection:
@@ -12,14 +15,15 @@ class _FakeConnection:
         self.fetched: list[tuple[str, tuple[Any, ...]]] = []
         self._rows = rows or []
 
-    async def fetch(self, query: str, *args: Any) -> list[dict[str, Any]]:
+    async def fetchrow(self, query: str, *args: Any) -> dict[str, Any] | None:
         self.fetched.append((query, args))
-        return self._rows
+        return self._rows[0] if self._rows else None
 
 
 class _FakePool:
     def __init__(self, connection: _FakeConnection) -> None:
         self._connection = connection
+        self.owner = 17
 
     def acquire(self) -> "_FakePool":
         return self
@@ -45,34 +49,13 @@ async def test_inmemory_broker_round_trip() -> None:
     assert broker.acked_receipts == [f"PREPROCESS_REQUEST:{messages[0].receipt_handle}"]
 
 
-@pytest.mark.parametrize(
-    ("queue_name", "expected_vt"),
-    [
-        ("PREPROCESS_REQUEST", 1800),
-        ("DELETE_REQUEST", 300),
-        ("PROJECT_DELETE_REQUEST", 300),
-    ],
-)
 @pytest.mark.asyncio
-async def test_pgmq_consume_passes_queue_vt_second_and_limit_third(
-    queue_name: str,
-    expected_vt: int,
-) -> None:
-    connection = _FakeConnection()
-    broker = PGMQBrokerClient(
-        _FakePool(connection),
-        {
-            "PREPROCESS_REQUEST": 1800,
-            "DELETE_REQUEST": 300,
-            "PROJECT_DELETE_REQUEST": 300,
-        },
-    )
-
-    await broker.consume(queue_name, limit=4)
-
-    query, args = connection.fetched[0]
-    assert query == "SELECT * FROM pgmq.read($1, $2, $3)"
-    assert args == (queue_name, expected_vt, 4)
+async def test_pgmq_rejects_unbounded_prefetch_and_unknown_queues() -> None:
+    broker = PGMQBrokerClient(_FakePool(_FakeConnection()))
+    with pytest.raises(ValueError):
+        await broker.consume("PREPROCESS_REQUEST", limit=4)
+    with pytest.raises(ValueError):
+        await broker.consume("NOT_A_QUEUE")
 
 
 @pytest.mark.asyncio
@@ -88,7 +71,7 @@ async def test_pgmq_consume_preserves_queue_metadata() -> None:
             }
         ]
     )
-    broker = PGMQBrokerClient(_FakePool(connection), {"PREPROCESS_REQUEST": 1800})
+    broker = PGMQBrokerClient(_FakePool(connection))
 
     messages = await broker.consume("PREPROCESS_REQUEST")
 
@@ -96,3 +79,12 @@ async def test_pgmq_consume_preserves_queue_metadata() -> None:
     assert messages[0].receipt_handle == "42"
     assert messages[0].enqueued_at == enqueued_at
     assert messages[0].read_ct == 3
+
+
+@pytest.mark.asyncio
+async def test_owner_login_limit_fails_before_opening_the_worker_pool(monkeypatch):
+    connect = AsyncMock(side_effect=asyncpg.TooManyConnectionsError("role limit"))
+    monkeypatch.setattr(asyncpg, "connect", connect)
+    with pytest.raises(WorkerCapacityError, match="owner session"):
+        await WorkerSession.open("unused", {"EMBED_BATCH": 1}, db_budget=4, pool_size=3)
+    connect.assert_awaited_once()
