@@ -1,3 +1,5 @@
+Biblio is a RAG backend that analyzes uploaded videos and answers questions about their content. Built with Python, FastAPI, PostgreSQL/pgvector, and Gemini.
+
 # Biblio
 
 > 긴 영상에서도 `Ctrl+F`처럼 필요한 내용을 찾을 수 있도록, 영상을 분석해 근거 타임스탬프가 포함된 검색·질의응답을 제공하는 멀티모달 RAG 서비스입니다.
