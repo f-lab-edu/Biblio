@@ -46,20 +46,26 @@ async def start(folder, scenario, config):
         )
 
 
+async def start_worker(args, folder, index):
+    check_memory()
+    config = dict(args.config)
+    if args.roles:
+        config["worker_queues"] = args.roles[index % len(args.roles)].split("+")
+    return await start(folder, args.scenario, config)
+
+
 async def expand_workers(args, folder, workers, total):
     for index in range(len(workers), total):
-        check_memory()
-        config = dict(args.config)
-        if args.roles:
-            config["worker_queues"] = args.roles[index % len(args.roles)].split("+")
-        workers.append(await start(folder, args.scenario, config))
+        workers.append(await start_worker(args, folder, index))
 
 
 def read_events(folder):
     path = folder / "events.jsonl"
     if path.exists():
         with path.open() as stream:
-            for line in stream:
+            for index, line in enumerate(stream):
+                if index % 8192 == 0:
+                    check_memory()
                 if line.endswith("\n"):
                     yield json.loads(line)
 
@@ -68,12 +74,15 @@ def analyze(folder, kills):
     active, peak = defaultdict(set), Counter()
     calls, repeated, seen, skipped = Counter(), Counter(), set(), Counter()
     stops = {k["pid"]: k["exit"] for k in kills}
+    replacements = {k["replacement_pid"]: k for k in kills if "replacement_pid" in k}
     for event in sorted(read_events(folder), key=lambda item: item["t"]):
         if event["op"] == "worker":
             continue
         op, stage, pid = event["op"], event["stage"], event["pid"]
         key = (pid, event["key"])
         if op in ("start", "skip"):
+            if replacement := replacements.pop(pid, None):
+                replacement["replacement_first_work_ms"] = round((event["t"] - replacement["sent"]) * 1000, 2)
             for kill in kills:
                 if (event["t"] >= kill["sent"] and event["key"] == kill["key"]
                         and stage == kill["stage"] and pid != kill["pid"]):
@@ -94,7 +103,7 @@ def analyze(folder, kills):
     return dict(peaks=peak, calls=calls, repeated=repeated, skipped=skipped)
 
 
-async def inject(folder, workers, kills, sig, stage):
+async def inject(folder, workers, kills, sig, stage, args):
     marker = folder / "victim.json"
     (folder / ("inject-" + stage)).touch()
     async with asyncio.timeout(35):
@@ -109,6 +118,10 @@ async def inject(folder, workers, kills, sig, stage):
     victim["exit"] = time.monotonic()
     if victim["code"] != (-signal.SIGKILL if sig == signal.SIGKILL else 0):
         raise RuntimeError(f"Unexpected victim exit {victim}")
+    if args.replace_killed:
+        index = workers.index(worker)
+        workers[index] = await start_worker(args, folder, index)
+        victim["replacement_pid"] = workers[index].pid
     kills.append(victim)
     print(json.dumps(victim), flush=True)
 
@@ -210,7 +223,7 @@ async def watch(db, folder, workers, args, stats, begin):
         if len(kills) < args.kills and done >= args.count * (len(kills) + 1) / (args.kills + 2):
             sig = [signal.SIGKILL, signal.SIGTERM][len(kills) % 2]
             target = args.targets[len(kills) % len(args.targets)]
-            await inject(folder, workers, kills, sig, target)
+            await inject(folder, workers, kills, sig, target, args)
         await asyncio.sleep(.1)
 
 
@@ -286,7 +299,7 @@ async def live_burst(db, folder, args, workers, stats, user):
             await asyncio.sleep(.05)
     async with asyncio.TaskGroup() as group:
         if args.kills:
-            group.create_task(inject(folder, workers, stats["kills"], signal.SIGKILL, args.targets[0]))
+            group.create_task(inject(folder, workers, stats["kills"], signal.SIGKILL, args.targets[0], args))
         ids, ingress = await submit_videos(db, folder, user, args.count, args.api)
     stats["ingress"] = ingress
     stats["kills_during_ingress"] = sum(
@@ -416,6 +429,8 @@ def assert_results(args, stats):
     assert not any(stats["duplicates"].values()) and not any(stats["remaining"].values())
     assert all(k.get("resume_ms", -1) >= 0 for k in stats["kills"])
     assert all(k["handoff"] != "start" for k in stats["kills"] if k["target"].startswith("after-"))
+    if args.replace_killed:
+        assert all(k.get("replacement_first_work_ms", -1) >= 0 for k in stats["kills"])
     if args.require_live_kill:
         assert stats.get("kills_during_ingress", 0) > 0
     assert not stats["deadlocks"] and not stats["running"] and len(stats["kills"]) == args.kills
@@ -524,5 +539,6 @@ if __name__ == "__main__":
         "after-ASSEMBLE_CHUNKS", "after-ENRICH_CHUNK", "after-EMBED_BATCH",
     ])
     parser.add_argument("--kills", type=int, default=0)
+    parser.add_argument("--replace-killed", action="store_true", help="Start a replacement with the same role after exit")
     parser.add_argument("--timeout", type=int, default=150)
     asyncio.run(main(parser.parse_args()))
