@@ -19,6 +19,9 @@ from src.infra.pgmq_client import PGMQBrokerClient
 from src.schemas.video_dto import ExternalUrlVideoCreateRequest
 from src.services.video_service import VideoService
 
+AUDIT_PREFETCH = 4096
+CLEANUP_TIMEOUT_SECONDS = 210
+
 
 @asynccontextmanager
 async def service_sender(mode, request, user, stats):
@@ -215,22 +218,55 @@ async def parallel(count, user, clients):
             await worker.wait()
 
 
+async def verify_receipts(db, user, reports):
+    accepted = sum(len(responses) for _, responses in reports)
+    expected = {video: trace for _, responses in reports for video, trace in responses}
+    if len(expected) != accepted or len(set(expected.values())) != accepted:
+        raise AssertionError("Response video IDs and trace IDs must both be unique")
+    minimum = check_memory()
+    queued = videos = orphan = 0
+    seen = set()
+    async with db.transaction(isolation="repeatable_read", readonly=True):
+        rows = db.cursor("""
+            SELECT message->'video_ids'->>0, message->>'trace_id'
+            FROM pgmq.q_preprocess_request
+        """, prefetch=AUDIT_PREFETCH)
+        async for video, trace in rows:
+            if queued % AUDIT_PREFETCH == 0:
+                minimum = min(minimum, check_memory())
+            if expected.get(video) == trace and trace is not None:
+                del expected[video]
+            seen.add(video)
+            queued += 1
+        videos_sql = "SELECT id::text FROM video WHERE user_id=$1"
+        async for (video,) in db.cursor(videos_sql, user, prefetch=AUDIT_PREFETCH):
+            if videos % AUDIT_PREFETCH == 0:
+                minimum = min(minimum, check_memory())
+            orphan += video not in seen
+            videos += 1
+    return dict(accepted=accepted, video=videos, queued=queued, missing=len(expected),
+                orphan=orphan, duplicates=queued-len(seen), audit_available_mib=minimum)
+
+
+async def storage_sample(db):
+    return await db.fetchrow("""
+        SELECT pg_current_wal_insert_lsn() AS wal_position,
+               pg_total_relation_size('video') AS video_bytes,
+               pg_total_relation_size('pgmq.q_preprocess_request') AS queue_bytes
+    """)
+
+
 async def audit(db, user, reports, stats):
     duration = max(r["end"] for r, _ in reports) - min(r["start"] for r, _ in reports)
-    pairs = [tuple(pair) for _, responses in reports for pair in responses]
-    rows = await db.fetch("select id::text from video where user_id=$1", user)
-    queued = await db.fetch("""select message->'video_ids'->>0,message->>'trace_id'
-                               from pgmq.q_preprocess_request""")
-    ids = {row[0] for row in queued}
+    stats.update(await verify_receipts(db, user, reports))
     errors = sum((Counter(r["errors"]) for r, _ in reports), Counter())
     stats.update(**submission_counts(reports), group_size=reports[0][0]["group_size"],
                  mode=reports[0][0]["mode"], policy=reports[0][0].get("policy"), seconds=duration,
-                 loop=reports[0][0]["loop"], accepted=len(pairs),
+                 loop=reports[0][0]["loop"],
                  http_client=reports[0][0].get("http_client"), sockets=reports[0][0].get("sockets"), waves=reports[0][0]["waves"],
-                 rps=len(pairs)/duration, video=len(rows), queued=len(queued),
+                 rps=stats["accepted"]/duration,
                  rejected_requests=sum(r["rejected_requests"] for r, _ in reports),
-                 missing=len(set(pairs)-{tuple(r) for r in queued}), orphan=len({r[0] for r in rows}-ids),
-                 duplicates=len(queued)-len(ids), errors=errors,
+                 errors=errors,
                  max_client_p99=max((r["p99"] or 0) for r, _ in reports))
     if "activity" in reports[0][0]:
         stats.update(active_requests(reports))
@@ -239,9 +275,9 @@ async def audit(db, user, reports, stats):
     assert stats["peak_api_admitted"] <= 32
     if os.environ.get("SCALE_ROLE_LIMITS") == "1":
         assert stats["peak_api_connections"] <= 32
-    assert len(rows) == len(queued) == len(pairs) == len(ids) == len({trace for _, trace in pairs})
+    assert stats["video"] == stats["queued"] == stats["accepted"] and not stats["duplicates"]
     assert not stats["missing"] and not stats["orphan"]
-    assert len(pairs) + sum(errors.values()) == stats["offered"]
+    assert stats["accepted"] + sum(errors.values()) == stats["offered"]
 
 
 async def run(count):
@@ -254,12 +290,18 @@ async def run(count):
         if await db.fetchval("select count(*) from pgmq.q_preprocess_request"):
             raise RuntimeError("Nonempty ingress queue")
         async with limited_login(db, "api"), asyncio.TaskGroup() as tasks:
+            before = await storage_sample(db)
             sample = tasks.create_task(monitor(db, stats))
             if clients == 1:
                 reports = [await produce(count, user)]
             else:
                 reports = await parallel(count, user, clients)
             sample.cancel()
+            after = await storage_sample(db)
+            stats["wal_bytes"] = after["wal_position"] - before["wal_position"]
+            for field in ("video_bytes", "queue_bytes"):
+                stats[field] = after[field]
+                stats[field + "_growth"] = after[field] - before[field]
         await audit(db, user, reports, stats)
     finally:
         try:
@@ -276,9 +318,10 @@ async def cleanup(db, user):
         await db.execute("ANALYZE video, pgmq.q_preprocess_request")
         await db.execute("SET LOCAL enable_nestloop=off")
         await db.execute("""delete from pgmq.q_preprocess_request q using video v
-            where (q.message->'video_ids'->>0)::uuid=v.id and v.user_id=$1""", user)
+            where (q.message->'video_ids'->>0)::uuid=v.id and v.user_id=$1""", user,
+            timeout=CLEANUP_TIMEOUT_SECONDS)
         await db.execute("SET LOCAL enable_nestloop=DEFAULT")
-        await db.execute("delete from video where user_id=$1", user)
+        await db.execute("delete from video where user_id=$1", user, timeout=CLEANUP_TIMEOUT_SECONDS)
 
 
 def client_runner():
