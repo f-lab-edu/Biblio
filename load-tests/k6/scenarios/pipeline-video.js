@@ -10,14 +10,16 @@ import { Counter, Rate, Trend } from 'k6/metrics';
 const rate = Number(__ENV.PER_MINUTE);
 const seconds = Number(__ENV.SECONDS_TOTAL);
 const port = Number(__ENV.LOOPBACK_PORT);
+const planned = rate * seconds / 60;
 if (![rate, seconds, port].every(x => Number.isInteger(x) && x > 0)
-    || port > 65535 || !Number.isInteger(rate * seconds / 60) || !__ENV.LOCAL_JWT) {
+    || port > 65535 || !Number.isInteger(planned) || !__ENV.LOCAL_JWT) {
   throw new Error('Expected a local port, test JWT and an integral request count');
 }
 const scheduled = new Trend('scheduled_http_ms', true);
 const launchLag = new Trend('launch_lag_ms', true);
 const refused = new Rate('rejected_503');
 const sent = new Counter('submitted');
+const boundary = new Counter('outside_input_window');
 const input = JSON.stringify({
   title: 'scale-out', category: 'IT', input_type: 'EXTERNAL_URL', source_url: 'https://youtu.be/offline',
 });
@@ -31,13 +33,18 @@ export const options = {
   },
   thresholds: {
     dropped_iterations: ['count==0'],
-    submitted: ['count==' + (rate * seconds / 60)],
+    submitted: ['count==' + planned],
   },
   maxRedirects: 0,
 };
 
 export default function () {
   const index = exec.scenario.iterationInTest;
+  // Keep [start, end) even if a final iteration starts at the exact end deadline.
+  if (index >= planned) {
+    boundary.add(1);
+    return;
+  }
   const due = exec.scenario.startTime + index * 60000 / rate;
   const trace = __ENV.TRACE_PREFIX + index.toString(16).padStart(12, '0');
   const start = Date.now();
