@@ -36,6 +36,9 @@ def rate_metrics(result, start, rows, requests):
     extra = sum(t >= end for t in done)
     expected = result["args"]["count"]
     launch = [1000*(r["start"]-r["due"]) for r in requests]
+    wall_launch = [1000*(r["wall_start"]-r["due"]) for r in requests]
+    wall_ready = [r["wall_seconds"] for r in requests if r.get("final") == "READY"]
+    drift = [1000*(r["wall_t"]-r["t"]) for r in rows[:seconds]]
     valid = (result["ingress"]["dropped"] == 0 and result["ingress"]["code"] == 0
              and len(requests) == result["ingress"]["submitted"] == expected
              and {r["index"] for r in requests} == set(range(expected))
@@ -44,7 +47,9 @@ def rate_metrics(result, start, rows, requests):
                 q_start=np.mean([r["waiting"] for r in window[:EDGE_WINDOW]]),
                 q_end=np.mean([r["waiting"] for r in window[-EDGE_WINDOW:]]),
                 recovery=wait, recovered=extra, recovery_rps=extra/wait if wait else 0.,
-                generator_ok=valid, launch_ms=percentile(launch), dropped=result["ingress"]["dropped"])
+                generator_ok=valid, launch_ms=percentile(launch), dropped=result["ingress"]["dropped"],
+                wall_launch_ms=percentile(wall_launch), wall_latency=percentile(wall_ready),
+                wall_drift_ms=drift[-1]-drift[0])
 
 
 def resource_metrics(rows):

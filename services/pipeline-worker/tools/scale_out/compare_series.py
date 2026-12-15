@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 import numpy as np
 
 from .calibrate import read_lines
+from .compare_clock import SampleClock
 from .compare_worker import LIMITS
 
 MIB = 1024 ** 2
@@ -38,12 +39,14 @@ def matched_events(folder, offset):
     return matched
 
 
-def aligned_readings(folder, tag, times):
+def aligned_readings(folder, tag, times, clock=None):
     raw = [row for row in read_lines(folder / (tag + ".jsonl")) if row["reading"] and
            (tag != "docker" or isinstance(row["reading"], dict))]
     stamps = np.array([r["t"] for r in raw])
     if not len(stamps):
         raise ValueError(f"No {tag} samples")
+    if clock is not None:
+        stamps = np.array([clock.relative_time(stamp) for stamp in stamps])
     for t in times:
         idx = np.argmin(abs(stamps-t))
         yield raw[idx]["reading"], round(stamps[idx]-t, 4)
@@ -104,12 +107,17 @@ def counters(requests, terminal, events, start):
     return counts
 
 
-def aligned(folder, start, stop, requests, result, events):
-    samples = read_lines(folder / "samples.jsonl")
+def aligned(folder, start, stop, requests, result, events, *, samples=None, clock=None):
+    if samples is None:
+        samples = read_lines(folder / "samples.jsonl")
+    if clock is not None:
+        for sample in samples:
+            sample["wall_t"] = sample["t"]
+            sample["t"] = sample["mono"] + clock.anchor_offset
     stamps = np.array([s["t"] for s in samples])
     counts = counters(requests, result["terminal"], events, start)
     times = start + np.arange(int(np.ceil(stop-start)))
-    docker = list(aligned_readings(folder, "docker", times))
+    docker = list(aligned_readings(folder, "docker", times, clock))
     gpu = list(aligned_readings(folder, "gpu", times)) if (folder / "gpu.jsonl").exists() else []
     for i, t in enumerate(times):
         sample = samples[int(np.argmin(abs(stamps-t)))]
@@ -129,9 +137,19 @@ def export(folder):
     args = result["args"]
     requests = responses(folder, args["rate"])
     start = min(x["due"] for x in requests)
+    samples = read_lines(folder / "samples.jsonl")
+    clock = SampleClock(samples, start)
+    events = matched_events(folder, 0)
+    if args["rate"]:
+        clock.align_traffic(result, requests)
+        for event in events:
+            event["t"] += clock.anchor_offset
+    else:
+        for event in events:
+            event["t"] = clock.as_wall_time(event["t"])
     stop = result.get("drained") or result["stopped"]
-    events = matched_events(folder, result["start"] - result["mono"])
-    timeline = list(aligned(folder, start, stop, requests, result, events))
+    timeline = list(aligned(folder, start, stop, requests, result, events,
+                            samples=samples, clock=clock if args["rate"] else None))
     table(folder / "timeline.csv", timeline)
     table(folder / "durations.csv", events)
     for req in requests:
