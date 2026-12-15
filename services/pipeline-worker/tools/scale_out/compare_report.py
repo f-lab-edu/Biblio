@@ -9,7 +9,7 @@ import numpy as np
 
 from .calibrate import BASE
 from .compare_series import ALIASES, MIB, table
-from .compare_stats import STARTUP, percentile
+from .compare_stats import STARTUP, exclusion_suffix, percentile
 
 PER_MINUTE = 60
 GAUGES = ("db_bytes", "queue_bytes", "archive_bytes", "public_bytes", "dead_tuples", "autovacuum")
@@ -135,7 +135,7 @@ def report(labels):
                     continue
                 measures, minutes = trial(folder)
                 windows.extend(minutes)
-                category = label + "_partial" if measures["timeout"] else label
+                category = label + exclusion_suffix(measures)
                 if category == label:
                     completed[n] = measures
                 else:

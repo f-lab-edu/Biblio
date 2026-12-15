@@ -1,5 +1,6 @@
 """Plot paired one-second samples on common axes, including the no-input drain."""
 import argparse
+import csv
 import json
 from collections import defaultdict
 
@@ -15,7 +16,7 @@ from matplotlib.ticker import MaxNLocator
 
 from .calibrate import BASE
 from .compare_series import ALIASES, MIB
-from .compare_stats import STARTUP, compare_distributions, metrics_for_run
+from .compare_stats import STARTUP, compare_distributions, exclusion_suffix, metrics_for_run
 
 BLUE = "#1759AC"
 GREEN = "#087F68"
@@ -118,27 +119,46 @@ def plot(name, number, pair, rate, duration, title):
     plt.close(fig)
 
 
+def trial_for_plot(folder):
+    if (folder / "partial.json").is_file():
+        with (folder / "timeline.csv").open() as stream:
+            return None, {}, list(csv.DictReader(stream))
+    return metrics_for_run(folder)
+
+
+def add_pair(raw, observations):
+    if not all(side in observations for side in SIDES):
+        return
+    for side, distributions in observations.items():
+        for key, items in distributions.items():
+            raw[side][key].extend(items)
+
+
 def analyze(label, title):
+    if not label.isalnum():
+        raise ValueError("Use the alphanumeric experiment label, without a path")
     raw = {s: defaultdict(list) for s in SIDES}
     measures = {s: [] for s in SIDES}
     for n in range(1, 4):
         pair = []
+        observations = {}
         for side in SIDES:
             folder = BASE / f"{label}-{side}-{n}"
             if not (folder / "result.json").is_file():
                 pair.append([])
                 continue
             args = json.loads((folder / "config.json").read_text())["args"]
-            metrics, values, timeline = metrics_for_run(folder)
-            measures[side].append(metrics)
+            metrics, values, timeline = trial_for_plot(folder)
             pair.append(timeline)
-            for key, items in values.items():
-                raw[side][key].extend(items)
+            if metrics and not exclusion_suffix(metrics):
+                measures[side].append(metrics)
+                observations[side] = values
+        add_pair(raw, observations)
         if any(pair):
             plot(label, n, pair, args["rate"], args["duration"], title)
     tests = compare_distributions(raw)
     (BASE / f"{label}-tests.json").write_text(json.dumps(tests, indent=2))
-    print(label, {s: [(v["done"], round(v["rps"], 4), round(v["latency"]["total"]["p50"], 2))
+    print(label, {s: [(v["done"], round(v["rps"], 4), v["latency"].get("total", {}).get("p50"))
                       for v in measures[s]] for s in SIDES})
 
 

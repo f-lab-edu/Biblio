@@ -20,6 +20,9 @@ class SampleClock:
     def as_wall_time(self, monotonic):
         return float(monotonic + np.interp(monotonic, self.mono, self.offset))
 
+    def as_elapsed_time(self, monotonic):
+        return monotonic + self.anchor_offset
+
     def align_traffic(self, result, requests):
         # The kth due time is still the original k6 deadline, even for late sends.
         for request in requests:
@@ -37,4 +40,3 @@ class SampleClock:
     def _align(self, record, field):
         record["wall_" + field] = record[field]
         record[field] = self.relative_time(record[field])
-

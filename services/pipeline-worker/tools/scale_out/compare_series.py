@@ -26,17 +26,21 @@ def responses(folder, rate):
     return read_lines(folder / "k6-requests.log") if rate else read_lines(folder / "http.jsonl")[1:]
 
 
-def matched_events(folder, offset):
-    start, matched = {}, []
+def stage_attempts(folder, timestamp):
+    started = {}
     for event in read_lines(folder / "events.jsonl"):
         key = event["pid"], event["stage"], event["key"]
         if event["op"] in ("call", "start"):
-            start[key] = event["t"]
+            if key in started:
+                raise ValueError(f"Overlapping starts for {key}")
+            started[key] = event["t"]
         elif event["op"] in ("return", "end"):
-            began = start.pop(key)
-            matched.append(dict(stage=event["stage"], key=event["key"], pid=event["pid"], t=event["t"]+offset,
-                                elapsed=event["t"]-began, status=event.get("outcome", event.get("status", "ok"))))
-    return matched
+            began = started.pop(key)
+            yield dict(stage=event["stage"], key=event["key"], pid=event["pid"],
+                       started=timestamp(began), t=timestamp(event["t"]), elapsed=event["t"]-began,
+                       status=event.get("outcome", event.get("status", "ok")))
+    for (pid, stage, key), began in started.items():
+        yield dict(stage=stage, key=key, pid=pid, started=timestamp(began))
 
 
 def aligned_readings(folder, tag, times, clock=None):
@@ -101,9 +105,11 @@ def counters(requests, terminal, events, start):
     for event in events:
         stage = event["stage"]
         name = ALIASES.get(stage, stage + "_call")
+        counts[bucket(event["started"])][name + "_started"] += 1
+        if "t" not in event:
+            continue
         key = name + ("_ok" if event["status"] in ("ok", "SUCCEEDED") else "_errors")
         counts[bucket(event["t"])][key] += 1
-        counts[bucket(event["t"]-event["elapsed"])][name + "_started"] += 1
     return counts
 
 
@@ -113,7 +119,7 @@ def aligned(folder, start, stop, requests, result, events, *, samples=None, cloc
     if clock is not None:
         for sample in samples:
             sample["wall_t"] = sample["t"]
-            sample["t"] = sample["mono"] + clock.anchor_offset
+            sample["t"] = clock.as_elapsed_time(sample["mono"])
     stamps = np.array([s["t"] for s in samples])
     counts = counters(requests, result["terminal"], events, start)
     times = start + np.arange(int(np.ceil(stop-start)))
@@ -139,18 +145,16 @@ def export(folder):
     start = min(x["due"] for x in requests)
     samples = read_lines(folder / "samples.jsonl")
     clock = SampleClock(samples, start)
-    events = matched_events(folder, 0)
     if args["rate"]:
         clock.align_traffic(result, requests)
-        for event in events:
-            event["t"] += clock.anchor_offset
+        events = list(stage_attempts(folder, clock.as_elapsed_time))
     else:
-        for event in events:
-            event["t"] = clock.as_wall_time(event["t"])
+        events = list(stage_attempts(folder, clock.as_wall_time))
     stop = result.get("drained") or result["stopped"]
     timeline = list(aligned(folder, start, stop, requests, result, events,
                             samples=samples, clock=clock if args["rate"] else None))
     table(folder / "timeline.csv", timeline)
+    events = [event for event in events if "t" in event]
     table(folder / "durations.csv", events)
     for req in requests:
         req["http_ms"] = (req["end"]-req["due"])*1000

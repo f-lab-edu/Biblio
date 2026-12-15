@@ -11,6 +11,14 @@ STARTUP = 30
 EDGE_WINDOW = 30
 
 
+def exclusion_suffix(summary):
+    if summary["timeout"]:
+        return "_partial"
+    if not summary.get("generator_ok", True):
+        return "_invalid_load"
+    return ""
+
+
 def percentile(values):
     if not len(values):
         return {}
