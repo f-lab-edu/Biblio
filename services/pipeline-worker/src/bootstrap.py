@@ -479,7 +479,7 @@ async def _serve(
     consumer_specs = consumer_loop_specs(settings)
     log.info("pipeline worker ready queues={}", consumer_specs)
     sampler_coroutines = performance_sampler_coroutines(
-        pgmq_pool=pgmq_pool,
+        queue_session_factory=session_factory if pgmq_pool is not None else None,
         queue_names=[name for name, _ in consumer_specs if name in STAGE_QUEUE_NAMES],
         stage_session_factory=session_factory,
         queue_interval_seconds=settings.queue_sample_interval_sec,

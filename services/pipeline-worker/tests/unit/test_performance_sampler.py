@@ -1,32 +1,82 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 import pytest
 
 from src.infra.db.models import PipelineAudioPartModel, PipelineRunModel, VideoModel
-
+from src.infra.queue.pgmq_client import PGMQBrokerClient
+from src.infra.queue.worker_session import WorkerSession
 from src.telemetry.performance_sampler import (
     CgroupCounters,
     ProcessCounters,
+    _queue_sample_sql,
     cgroup_counters,
     collect_cgroup_sample,
     collect_process_sample,
     collect_queue_sample,
     collect_stage_work_samples,
     performance_sampler_coroutines,
-    _queue_sample_sql,
+    run_queue_sampler,
+    run_stage_work_sampler,
 )
+from src.utils.logging import get_logger
 
 
-class _Connection:
-    def __init__(self) -> None:
-        self.query = ""
+class _MappingResult:
+    def __init__(self, row: dict[str, object]) -> None:
+        self._row = row
 
-    async def fetchrow(self, query: str) -> dict[str, object]:
-        self.query = query
+    def one(self) -> dict[str, object]:
+        return self._row
+
+
+class _ExecuteResult:
+    def __init__(self, row: dict[str, object]) -> None:
+        self._row = row
+
+    def mappings(self) -> _MappingResult:
+        return _MappingResult(self._row)
+
+
+class _DiagnosticSession:
+    def __init__(
+        self,
+        handler: Callable[[str], Awaitable[dict[str, object]]],
+        queries: list[str],
+    ) -> None:
+        self._handler = handler
+        self._queries = queries
+
+    async def execute(self, statement: Any) -> _ExecuteResult:
+        sql_text = str(statement)
+        self._queries.append(sql_text)
+        row = await self._handler(sql_text)
+        return _ExecuteResult(row)
+
+    async def __aenter__(self) -> "_DiagnosticSession":
+        return self
+
+    async def __aexit__(self, *_args: object) -> None:
+        return None
+
+
+class _DiagnosticSessionFactory:
+    def __init__(
+        self,
+        handler: Callable[[str], Awaitable[dict[str, object]]] | None = None,
+    ) -> None:
+        self.queries: list[str] = []
+        self._handler = handler or self._default_row
+
+    @staticmethod
+    async def _default_row(_query: str) -> dict[str, object]:
+        # Async interface required by _DiagnosticSession.execute.
+        await asyncio.sleep(0)
         return {
             "timestamp_utc": datetime(2026, 8, 14, 12, 0, tzinfo=UTC),
             "ready_count": 3,
@@ -34,38 +84,64 @@ class _Connection:
             "oldest_message_age_seconds": 7.5,
         }
 
-
-class _Acquire:
-    def __init__(self, connection: _Connection) -> None:
-        self._connection = connection
-
-    async def __aenter__(self) -> _Connection:
-        return self._connection
-
-    async def __aexit__(self, *_args: object) -> None:
-        return None
+    def __call__(self) -> _DiagnosticSession:
+        return _DiagnosticSession(self._handler, self.queries)
 
 
-class _Pool:
-    def __init__(self) -> None:
-        self.connection = _Connection()
+class _OwnerFakeConnection:
+    def __init__(self, rows: list[dict[str, object]]) -> None:
+        self._rows = list(rows)
+        self.claimed_queries: list[str] = []
+        self.ack_args: list[tuple[object, ...]] = []
+        self._listeners: list[Any] = []
 
-    def acquire(self) -> _Acquire:
-        return _Acquire(self.connection)
+    def add_termination_listener(self, callback: Any) -> None:
+        self._listeners.append(callback)
+
+    async def fetchrow(self, query: str, *_args: object) -> dict[str, object] | None:
+        # Async interface required by asyncpg.Connection.
+        await asyncio.sleep(0)
+        self.claimed_queries.append(query)
+        return self._rows.pop(0) if self._rows else None
+
+    async def fetchval(self, _query: str, *args: object) -> bool:
+        # Async interface required by asyncpg.Connection.
+        await asyncio.sleep(0)
+        self.ack_args.append(args)
+        return True
 
 
 def test_collect_queue_sample_counts_ready_and_invisible_messages() -> None:
-    pool = _Pool()
+    session_factory = _DiagnosticSessionFactory()
 
-    sample = asyncio.run(collect_queue_sample(pool, "PREPROCESS_REQUEST"))
+    sample = asyncio.run(collect_queue_sample(session_factory, "PREPROCESS_REQUEST"))
 
     assert sample.ready_count == 3
     assert sample.invisible_count == 2
     assert sample.oldest_message_age_seconds == pytest.approx(7.5)
-    assert 'pgmq."q_preprocess_request"' in pool.connection.query
-    assert "queue.vt <= observed.sampled_at" in pool.connection.query
-    assert "FROM observed" in pool.connection.query
-    assert "LEFT JOIN" in pool.connection.query
+    assert len(session_factory.queries) == 1
+    query = session_factory.queries[0]
+    assert 'pgmq."q_preprocess_request"' in query
+    assert "queue.vt <= observed.sampled_at" in query
+    assert "FROM observed" in query
+    assert "LEFT JOIN" in query
+
+
+def test_collect_queue_sample_rejects_worker_session_without_marking_lost() -> None:
+    owner = WorkerSession(_OwnerFakeConnection([]), owner=17)
+
+    with pytest.raises(TypeError, match="WorkerSession"):
+        asyncio.run(collect_queue_sample(owner, "NORMALIZE_VIDEO"))
+    with pytest.raises(TypeError, match="WorkerSession"):
+        performance_sampler_coroutines(
+            queue_session_factory=owner,
+            queue_names=("NORMALIZE_VIDEO",),
+            stage_session_factory=None,
+            queue_interval_seconds=0.0,
+            process_interval_seconds=0.0,
+        )
+
+    assert not owner.lost.is_set()
 
 
 def test_queue_sample_sql_rejects_untrusted_identifier() -> None:
@@ -128,13 +204,191 @@ def test_cgroup_counters_reads_v2_files(tmp_path) -> None:
 
 
 def test_performance_samplers_are_disabled_by_default() -> None:
+    session_factory = _DiagnosticSessionFactory()
     assert performance_sampler_coroutines(
-        pgmq_pool=None,
+        queue_session_factory=session_factory,
         queue_names=("NORMALIZE_VIDEO", "TRANSCRIBE_PART"),
-        stage_session_factory=None,
+        stage_session_factory=session_factory,
         queue_interval_seconds=0.0,
         process_interval_seconds=0.0,
     ) == []
+
+
+class TestQueueSamplerIsolation:
+    @pytest.mark.asyncio
+    async def test_db_failure_logs_and_continues_without_losing_owner_session(self) -> None:
+        owner = WorkerSession(_OwnerFakeConnection([]), owner=17)
+        attempts = 0
+        logged: list[tuple[str, dict[str, object]]] = []
+
+        async def flaky_query(_query: str) -> dict[str, object]:
+            nonlocal attempts
+            attempts += 1
+            await asyncio.sleep(0)
+            if attempts == 1:
+                raise RuntimeError("diagnostic select failed")
+            return {
+                "timestamp_utc": datetime(2026, 8, 14, 12, 0, tzinfo=UTC),
+                "ready_count": 4,
+                "invisible_count": 1,
+                "oldest_message_age_seconds": 3.5,
+            }
+
+        session_factory = _DiagnosticSessionFactory(flaky_query)
+        sleep_calls = 0
+
+        async def stop_after_two_iterations(_seconds: float) -> None:
+            nonlocal sleep_calls
+            sleep_calls += 1
+            await asyncio.sleep(0)
+            if sleep_calls >= 2:
+                raise asyncio.CancelledError
+
+        sink_id = get_logger().add(
+            lambda message: logged.append(
+                (message.record["message"], dict(message.record["extra"]))
+            )
+        )
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await run_queue_sampler(
+                    session_factory,
+                    "NORMALIZE_VIDEO",
+                    0.01,
+                    sleep=stop_after_two_iterations,
+                )
+        finally:
+            get_logger().remove(sink_id)
+
+        assert attempts == 2
+        assert not owner.lost.is_set()
+        assert any("queue.sample.failed queue=NORMALIZE_VIDEO" in msg for msg, _ in logged)
+        sample_events = [extra for _, extra in logged if extra.get("event_name") == "queue.sample"]
+        assert len(sample_events) == 1
+        assert sample_events[0]["ready_count"] == 4
+        assert sample_events[0]["invisible_count"] == 1
+        assert sample_events[0]["oldest_message_age_seconds"] == pytest.approx(3.5)
+
+    @pytest.mark.asyncio
+    async def test_timeout_logs_and_continues_without_losing_owner_session(self) -> None:
+        owner = WorkerSession(_OwnerFakeConnection([]), owner=17)
+        blocked = asyncio.Event()
+        logged: list[str] = []
+
+        async def hanging_query(_query: str) -> dict[str, object]:
+            await blocked.wait()
+            return {}
+
+        session_factory = _DiagnosticSessionFactory(hanging_query)
+
+        async def stop_after_first_timeout(_seconds: float) -> None:
+            await asyncio.sleep(0)
+            raise asyncio.CancelledError
+
+        sink_id = get_logger().add(lambda message: logged.append(message.record["message"]))
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await run_queue_sampler(
+                    session_factory,
+                    "NORMALIZE_VIDEO",
+                    0.01,
+                    timeout_seconds=0.02,
+                    sleep=stop_after_first_timeout,
+                )
+        finally:
+            get_logger().remove(sink_id)
+
+        assert not owner.lost.is_set()
+        assert any(
+            "queue.sample.failed queue=NORMALIZE_VIDEO reason=timeout" in msg
+            for msg in logged
+        )
+
+    @pytest.mark.asyncio
+    async def test_slow_queue_observation_does_not_block_claim_and_ack(self) -> None:
+        enqueued_at = datetime(2026, 8, 14, 12, 0, tzinfo=UTC)
+        owner_connection = _OwnerFakeConnection(
+            [
+                {
+                    "msg_id": 99,
+                    "message": {"message_type": "NORMALIZE_VIDEO"},
+                    "enqueued_at": enqueued_at,
+                    "visible_at": enqueued_at,
+                    "read_ct": 1,
+                    "handoff_count": 0,
+                }
+            ]
+        )
+        owner = WorkerSession(owner_connection, owner=17)
+        broker = PGMQBrokerClient(owner)
+
+        observation_started = asyncio.Event()
+        release_observation = asyncio.Event()
+
+        async def slow_query(_query: str) -> dict[str, object]:
+            observation_started.set()
+            await release_observation.wait()
+            return {
+                "timestamp_utc": enqueued_at,
+                "ready_count": 1,
+                "invisible_count": 0,
+                "oldest_message_age_seconds": 1.0,
+            }
+
+        session_factory = _DiagnosticSessionFactory(slow_query)
+        sampler_task = asyncio.create_task(
+            run_queue_sampler(
+                session_factory,
+                "NORMALIZE_VIDEO",
+                60.0,
+                timeout_seconds=5.0,
+            )
+        )
+        try:
+            await asyncio.wait_for(observation_started.wait(), timeout=1.0)
+            messages = await asyncio.wait_for(broker.consume("NORMALIZE_VIDEO"), timeout=0.5)
+            assert len(messages) == 1
+            assert messages[0].receipt_handle == "99"
+            await asyncio.wait_for(
+                broker.ack("NORMALIZE_VIDEO", messages[0].receipt_handle),
+                timeout=0.5,
+            )
+            assert not release_observation.is_set()
+            assert not owner.lost.is_set()
+            assert owner_connection.ack_args == [("NORMALIZE_VIDEO", 17, 99)]
+        finally:
+            release_observation.set()
+            sampler_task.cancel()
+            await asyncio.gather(sampler_task, return_exceptions=True)
+
+    @pytest.mark.asyncio
+    async def test_stage_work_sampler_logs_timeout_and_continues(self) -> None:
+        blocked = asyncio.Event()
+        logged: list[str] = []
+
+        async def hanging_stage_query(_query: str) -> dict[str, object]:
+            await blocked.wait()
+            return {}
+
+        session_factory = _DiagnosticSessionFactory(hanging_stage_query)
+
+        async def stop_after_first_timeout(_seconds: float) -> None:
+            await asyncio.sleep(0)
+            raise asyncio.CancelledError
+
+        sink_id = get_logger().add(lambda message: logged.append(message.record["message"]))
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await run_stage_work_sampler(
+                    session_factory,
+                    0.01,
+                    timeout_seconds=0.02,
+                    sleep=stop_after_first_timeout,
+                )
+        finally:
+            get_logger().remove(sink_id)
+
+        assert any("stage.work.sample.failed reason=timeout" in msg for msg in logged)
 
 
 @pytest.mark.asyncio

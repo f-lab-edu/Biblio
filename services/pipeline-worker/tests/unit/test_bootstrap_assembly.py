@@ -6,8 +6,10 @@ Tests the parts that are unit-testable without external services.
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
+import asyncpg
 import pytest
 
 from src.bootstrap import (
@@ -21,8 +23,10 @@ from src.bootstrap import (
 )
 from src.config.settings import Settings
 from src.infra.ai.retry_policy import INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE
-from src.infra.queue.consumer import PipelineWorkerConsumer
+from src.infra.queue.consumer import PipelineWorkerConsumer, StageHandlerResult
 from src.infra.queue.inmemory_broker import InMemoryBrokerClient
+from src.infra.queue.pgmq_client import PGMQBrokerClient
+from src.infra.queue.worker_session import WorkerSession
 from src.schemas.messages import MessageEnvelope, MessageType
 
 
@@ -239,3 +243,200 @@ class TestGracefulVsAbnormalShutdown:
                 "UPLOADED",
             )
         ]
+
+
+class _ServeOwnerConnection:
+    def __init__(self, rows: list[dict[str, object] | Exception]) -> None:
+        self._rows = list(rows)
+        self.fetchrow_queries: list[str] = []
+        self.ack_calls: list[tuple[object, ...]] = []
+        self._listeners: list[Any] = []
+
+    def add_termination_listener(self, callback: Any) -> None:
+        self._listeners.append(callback)
+
+    async def fetchrow(self, query: str, *_args: object) -> dict[str, object] | None:
+        await asyncio.sleep(0)
+        self.fetchrow_queries.append(query)
+        if not self._rows:
+            return None
+        item = self._rows.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    async def fetchval(self, _query: str, *args: object) -> bool:
+        await asyncio.sleep(0)
+        self.ack_calls.append(args)
+        return True
+
+    async def fetch(self, _query: str, *_args: object) -> list[dict[str, object]]:
+        await asyncio.sleep(0)
+        return []
+
+    class _Tx:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    def transaction(self) -> "_ServeOwnerConnection._Tx":
+        return self._Tx()
+
+
+class _FailingDiagnosticSession:
+    def __init__(self, seen_queries: list[str], failed_event: asyncio.Event) -> None:
+        self._seen_queries = seen_queries
+        self._failed_event = failed_event
+
+    async def execute(self, statement: Any) -> Any:
+        await asyncio.sleep(0)
+        self._seen_queries.append(str(statement))
+        self._failed_event.set()
+        raise RuntimeError("diagnostic query failed")
+
+    async def __aenter__(self) -> "_FailingDiagnosticSession":
+        return self
+
+    async def __aexit__(self, *_args: object) -> None:
+        return None
+
+
+class TestServeDiagnosticIsolation:
+    @pytest.mark.asyncio
+    async def test_serve_isolates_diagnostic_select_failures_from_worker_session(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        enqueued_at = datetime(2026, 8, 14, 12, 0, tzinfo=UTC)
+        video_id = uuid4()
+        run_id = uuid4()
+        trace_id = uuid4()
+        owner_conn = _ServeOwnerConnection(
+            [
+                {
+                    "msg_id": 77,
+                    "message": {
+                        "message_type": "NORMALIZE_VIDEO",
+                        "payload_version": "v2",
+                        "trace_id": str(trace_id),
+                        "attempt": 1,
+                        "pipeline_run_id": str(run_id),
+                        "video_id": str(video_id),
+                        "pipeline_version": "work-unit-v1",
+                        "issued_at": enqueued_at.isoformat(),
+                    },
+                    "enqueued_at": enqueued_at,
+                    "visible_at": enqueued_at,
+                    "read_ct": 1,
+                    "handoff_count": 0,
+                }
+            ]
+        )
+        owner = WorkerSession(owner_conn, owner=23)
+        broker = PGMQBrokerClient(owner)
+
+        diagnostic_queries: list[str] = []
+        diagnostic_failed = asyncio.Event()
+        handled = asyncio.Event()
+        stop_ref: list[tuple[asyncio.Event, asyncio.Event]] = []
+
+        def capture_signals(
+            stop_event: asyncio.Event,
+            graceful: asyncio.Event | None = None,
+        ) -> list[object]:
+            assert graceful is not None
+            stop_ref.append((stop_event, graceful))
+            return []
+
+        monkeypatch.setattr("src.bootstrap._install_shutdown_signals", capture_signals)
+
+        async def handle_normalize(_context: Any) -> StageHandlerResult:
+            await asyncio.sleep(0)
+            handled.set()
+            return StageHandlerResult("SUCCEEDED")
+
+        consumer = PipelineWorkerConsumer({MessageType.NORMALIZE_VIDEO: handle_normalize})
+        settings = Settings(
+            BROKER_TYPE="pgmq",
+            DATABASE_URL="postgresql+asyncpg://user:pass@localhost:5432/app",
+            GCP_PROJECT_ID="gcp",
+            GCS_VIDEO_BUCKET_NAME="bucket",
+            EMBEDDING_API_URL="https://embedding.local/embed",
+            WORKER_QUEUES=["NORMALIZE_VIDEO"],
+            POLL_INTERVAL_SEC=0.01,
+            QUEUE_SAMPLE_INTERVAL_SEC=0.01,
+        )
+
+        def failing_session_factory() -> _FailingDiagnosticSession:
+            return _FailingDiagnosticSession(diagnostic_queries, diagnostic_failed)
+
+        serve_task = asyncio.create_task(
+            _serve(settings, consumer, broker, owner, failing_session_factory)
+        )
+        try:
+            await asyncio.wait_for(diagnostic_failed.wait(), timeout=1.0)
+            await asyncio.wait_for(handled.wait(), timeout=1.0)
+            while not owner_conn.ack_calls:
+                await asyncio.sleep(0.01)
+
+            assert not owner.lost.is_set()
+            stop_event, graceful = stop_ref[0]
+            graceful.set()
+            stop_event.set()
+            await asyncio.wait_for(serve_task, timeout=2.0)
+        finally:
+            if not serve_task.done():
+                serve_task.cancel()
+                await asyncio.gather(serve_task, return_exceptions=True)
+
+        assert not owner.lost.is_set()
+        assert owner_conn.ack_calls == [("NORMALIZE_VIDEO", 23, 77)]
+        assert any('pgmq."q_normalize_video"' in sql for sql in diagnostic_queries)
+        assert not any("clock_timestamp()" in sql for sql in owner_conn.fetchrow_queries)
+
+    @pytest.mark.asyncio
+    async def test_serve_still_exits_on_real_owner_session_error_with_samplers_enabled(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        owner_conn = _ServeOwnerConnection(
+            [asyncpg.PostgresConnectionError("owner connection dropped")]
+        )
+        owner = WorkerSession(owner_conn, owner=29)
+        broker = PGMQBrokerClient(owner)
+        monkeypatch.setattr("src.bootstrap._install_shutdown_signals", lambda *_args: [])
+
+        consumer = PipelineWorkerConsumer(
+            {MessageType.NORMALIZE_VIDEO: lambda _ctx: StageHandlerResult("SUCCEEDED")}
+        )
+        settings = Settings(
+            BROKER_TYPE="pgmq",
+            DATABASE_URL="postgresql+asyncpg://user:pass@localhost:5432/app",
+            GCP_PROJECT_ID="gcp",
+            GCS_VIDEO_BUCKET_NAME="bucket",
+            EMBEDDING_API_URL="https://embedding.local/embed",
+            WORKER_QUEUES=["NORMALIZE_VIDEO"],
+            POLL_INTERVAL_SEC=0.01,
+            QUEUE_SAMPLE_INTERVAL_SEC=0.01,
+        )
+
+        diagnostic_queries: list[str] = []
+        diagnostic_failed = asyncio.Event()
+
+        def failing_session_factory() -> _FailingDiagnosticSession:
+            return _FailingDiagnosticSession(diagnostic_queries, diagnostic_failed)
+
+        with pytest.raises((ConnectionError, asyncpg.PostgresConnectionError, ExceptionGroup)) as exc_info:
+            await asyncio.wait_for(
+                _serve(settings, consumer, broker, owner, failing_session_factory),
+                timeout=2.0,
+            )
+
+        if isinstance(exc_info.value, ExceptionGroup):
+            assert any(
+                isinstance(err, (ConnectionError, asyncpg.PostgresConnectionError))
+                for err in exc_info.value.exceptions
+            )
+        assert owner.lost.is_set()

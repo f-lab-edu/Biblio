@@ -24,6 +24,7 @@ from src.infra.queue.transactional_pgmq import TransactionalPGMQPublisher
 from src.infra.queue.worker_session import WorkerCapacityError, WorkerSession
 from src.schemas.messages import MessageType
 from src.services.stage_delivery import execute_stage
+from src.telemetry.performance_sampler import collect_queue_sample, run_queue_sampler
 
 POSTGRES_URL = os.getenv("PIPELINE_TEST_POSTGRES_URL")
 pytestmark = pytest.mark.skipif(not POSTGRES_URL, reason="PIPELINE_TEST_POSTGRES_URL is required")
@@ -563,6 +564,43 @@ async def test_repeated_owner_loss_fails_stage_releases_slot_and_unblocks_next_v
     assert await db.fetchval("SELECT count(*) FROM pgmq.a_normalize_video") == 2
     assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0
 
+
+async def test_queue_sampler_uses_general_db_pool_without_affecting_owner_session(postgres):
+    _, factory, worker = postgres
+    owner, client = await worker(limit=1)
+    await client.enqueue(QUEUE, {"part": 1})
+    await client.enqueue(QUEUE, {"part": 2})
+    [claimed] = await client.consume(QUEUE)
+
+    sample = await collect_queue_sample(factory, QUEUE)
+    assert sample.queue_name == QUEUE
+    assert sample.ready_count == 1
+    assert sample.invisible_count == 1
+    assert sample.oldest_message_age_seconds >= 0.0
+    assert not owner.lost.is_set()
+
+    with pytest.raises(TypeError, match="WorkerSession"):
+        await collect_queue_sample(owner, QUEUE)
+    assert not owner.lost.is_set()
+
+    async def stop_after_one_cycle(_seconds: float) -> None:
+        await asyncio.sleep(0)
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_queue_sampler(
+            factory,
+            "MISSING_QUEUE_TABLE",
+            0.01,
+            sleep=stop_after_one_cycle,
+        )
+
+    assert not owner.lost.is_set()
+    await client.ack(QUEUE, claimed.receipt_handle)
+    [second] = await client.consume(QUEUE)
+    assert second.payload == {"part": 2}
+    await client.ack(QUEUE, second.receipt_handle)
+    assert not owner.lost.is_set()
 
 async def test_graceful_release_preserves_read_ct_without_counting_abnormal_handoff(postgres):
     db, _, worker = postgres
