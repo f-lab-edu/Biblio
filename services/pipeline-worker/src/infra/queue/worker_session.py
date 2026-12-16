@@ -142,17 +142,20 @@ class WorkerSession:
                     name = MessageType(row["queue_name"]).value
                     released_count = await connection.fetchval(
                         f"""
-                        WITH released AS (
+                        WITH held AS MATERIALIZED (
+                            SELECT message_id FROM pipeline_consumer_slot
+                            WHERE queue_name = $1 AND owner = $2 AND message_id IS NOT NULL
+                            FOR UPDATE
+                        ), released AS (
                             UPDATE pipeline_consumer_slot
                             SET owner = NULL, message_id = NULL
                             WHERE queue_name = $1 AND owner = $2 AND message_id IS NOT NULL
-                            RETURNING message_id
                         ), restored AS (
                             UPDATE pgmq.q_{name.lower()} AS q
                             SET vt = statement_timestamp(),
                                 read_ct = greatest(q.read_ct - 1, 0)
-                            FROM released r
-                            WHERE q.msg_id = r.message_id
+                            FROM held h
+                            WHERE q.msg_id = h.message_id
                             RETURNING q.msg_id
                         )
                         SELECT count(*) FROM restored

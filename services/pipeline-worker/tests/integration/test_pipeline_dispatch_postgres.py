@@ -153,7 +153,7 @@ async def test_owner_backend_loss_recovers_each_inflight_slot_once(postgres):
     await asyncio.wait_for(owner.lost.wait(), 2)
     with pytest.raises(ConnectionError, match="session lost"):
         await victim.ack(QUEUE, held[0].receipt_handle)
-    expected_recovered = {replace(message, handoff_count=1) for message in held}
+    expected_recovered = [replace(message, handoff_count=1) for message in held]
     recovered = {}
     async with asyncio.timeout(3):
         while len(recovered) < len(held):
