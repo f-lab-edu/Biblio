@@ -4,6 +4,12 @@ on:
   pull_request:
     paths:
       - "services/pipeline-worker/**"
+      - "services/core-api/alembic/**"
+      - "services/core-api/src/**"
+      - "services/core-api/tests/support.py"
+      - "services/core-api/pyproject.toml"
+      - "services/core-api/poetry.lock"
+      - "packages/biblio-auth/**"
       - "packages/test-support/**"
       - "infra/e2e-db/**"
       - ".github/workflows/python-tests.yml"
@@ -33,10 +39,16 @@ jobs:
       - name: Install Poetry
         run: python -m pip install poetry
 
-      - name: Install dependencies
+      - name: Install pipeline-worker dependencies (with bench group)
         run: |
           poetry config virtualenvs.in-project true
-          poetry install --no-interaction
+          poetry install --no-interaction --with bench
+
+      - name: Install core-api dependencies for scale_out compare tests
+        working-directory: services/core-api
+        run: |
+          poetry config virtualenvs.in-project true
+          poetry install --no-interaction --without dev
 
       - name: Verify Docker
         run: docker version
@@ -64,6 +76,7 @@ jobs:
           --forbid-skips
           --require tests.integration.test_worker_session_keepalive_postgres
           --require tests.integration.test_pipeline_dispatch_postgres
+          --require tests.integration.test_interrupted_handoff_quarantine_postgres
 
       - name: Run coverage gate
         run: poetry run poe coverage --junitxml="${{ runner.temp }}/pipeline-worker-coverage-junit.xml"
@@ -76,6 +89,25 @@ jobs:
           --forbid-skips
           --require tests.integration.test_worker_session_keepalive_postgres
           --require tests.integration.test_pipeline_dispatch_postgres
+          --require tests.integration.test_interrupted_handoff_quarantine_postgres
+
+      - name: Run scale_out compare offline tests
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: /nonexistent
+          CLOUDSDK_CONFIG: /nonexistent
+        run: poetry run pytest tools/scale_out/test_compare.py --junitxml="${{ runner.temp }}/scale-out-compare-junit.xml"
+
+      - name: Verify scale_out compare tests ran
+        working-directory: .
+        run: >-
+          python3 .github/scripts/verify_required_pytest_xml.py
+          --junit "${{ runner.temp }}/scale-out-compare-junit.xml"
+          --forbid-skips
+          --require tools.scale_out.test_compare
+          --require tools.scale_out.test_compare.TestCompareRetryAndHandoffBreakdown
+          --require tools.scale_out.test_compare.TestSchemaVerification
+          --require tools.scale_out.test_compare.TestWallClockRollbackAlignment
+          --require tools.scale_out.test_compare.TestLegacyRecordCompatibility
 
       - name: Stop CI PostgreSQL container
         if: always()

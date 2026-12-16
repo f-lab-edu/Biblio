@@ -64,6 +64,7 @@ jobs:
           python3 .github/scripts/verify_required_pytest_xml.py
           --junit "${{ runner.temp }}/core-api-test-junit.xml"
           --forbid-skips
+          --require tests.integration.test_db_pre_ping
           --require tests.integration.test_db_safety_postgres.TestRealDatabaseGuard
           --require tests.integration.test_pipeline_delivery_preflight.TestLegacyPreflight
           --require tests.integration.test_pipeline_delivery_preflight.TestRepublishOneTarget
@@ -79,6 +80,7 @@ jobs:
           python3 .github/scripts/verify_required_pytest_xml.py
           --junit "${{ runner.temp }}/core-api-cov-junit.xml"
           --forbid-skips
+          --require tests.integration.test_db_pre_ping
           --require tests.integration.test_db_safety_postgres.TestRealDatabaseGuard
           --require tests.integration.test_pipeline_delivery_preflight.TestLegacyPreflight
           --require tests.integration.test_pipeline_delivery_preflight.TestRepublishOneTarget
