@@ -98,7 +98,11 @@ def trial(folder: Path):
     config = result["args"]
     end = config["duration"] if config["rate"] else len(timeline)
     rows = timeline[STARTUP:end] if config["rate"] else timeline
-    elapsed = (result["stopped"] if summary["timeout"] else result["drained"]) - result["start"]
+    end_mono_key = "stopped_mono" if summary["timeout"] else "drained_mono"
+    if "mono" in result and end_mono_key in result:
+        elapsed = result[end_mono_key] - result["mono"]
+    else:
+        elapsed = (result["stopped"] if summary["timeout"] else result["drained"]) - result["start"]
     if "retry_summary" not in summary:
         summary = {**summary, **delivery_retry_metrics(result, folder=folder)}
     metrics = dict(numeric_fields(summary))

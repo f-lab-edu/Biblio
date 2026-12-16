@@ -99,6 +99,34 @@ class OverloadRejected(RuntimeError):
     """Only a confirmed pre-admission rejection permits a retry in this test."""
 
 
+class IngressClock:
+    """Record monotonic request arrival and response-start timestamps per trace."""
+
+    def __init__(self, app, path):
+        self.app = app
+        self.path = path
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        start = time.monotonic()
+        trace = dict(scope["headers"]).get(b"x-trace-id", b"").decode()
+
+        async def observed_send(message):
+            if message["type"] == "http.response.start":
+                with open(self.path, "a", encoding="utf-8") as out:
+                    print(
+                        json.dumps(
+                            dict(trace=trace, start=start, end=time.monotonic(), status=message["status"])
+                        ),
+                        file=out,
+                    )
+            await send(message)
+
+        await self.app(scope, receive, observed_send)
+
+
 def http_app(database_url, stats, *, legacy=False):
     from src.core.config import Settings
     from src.infra.inmemory_storage import InMemoryStorageClient
@@ -117,6 +145,8 @@ def http_app(database_url, stats, *, legacy=False):
         stats["policy"] = None
     app = create_app(settings=settings)
     app.state.container.storage_client = InMemoryStorageClient()
+    if clock_path := stats.get("clock_path"):
+        app.add_middleware(IngressClock, path=clock_path)
     return app
 
 
@@ -135,14 +165,15 @@ async def http_sender(mode, request, user, stats, *, database_url=None, legacy=F
         async def send(trace_id, size):
             body = b'{"videos":[' + b",".join([item] * size) + b"]}" if bulk else item
             started = time.time()
+            monotonic_start = time.monotonic()
             try:
                 response = await post(endpoint, headers={**headers, "X-Trace-Id": str(trace_id)}, content=body)
             except Exception:
                 if observe:
-                    observe(trace_id, started, None)
+                    observe(trace_id, started, None, monotonic_start)
                 raise
             if observe:
-                observe(trace_id, started, response)
+                observe(trace_id, started, response, monotonic_start)
             if response.headers.get("X-Trace-Id") != str(trace_id):
                 raise RuntimeError("Trace ID mismatch")
             if response.status_code != 202:

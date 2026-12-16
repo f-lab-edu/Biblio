@@ -94,7 +94,6 @@ async def samples(db, folder, processes, legacy):
     sql = queue_sql(legacy)
     deadline = time.monotonic()
     while True:
-        t = time.time()
         available = check_memory()
         if "k6" not in processes and (folder / "generator.pid").exists():
             try:
@@ -105,7 +104,9 @@ async def samples(db, folder, processes, legacy):
         stages = {row["stage"]: dict(busy=row["busy"], waiting=max(0, row["total"]-row["busy"]),
                                      messages=row["messages"], archive=row["archived"])
                   for row in await db.fetch(sql)}
-        sample.update(stages=stages, t=t, mono=time.monotonic(), mib=available,
+        t = time.time()
+        mono = time.monotonic()
+        sample.update(stages=stages, t=t, mono=mono, mib=available,
                       procs=resources(processes), iowait=psutil.cpu_times_percent().iowait,
                       available_disk=psutil.disk_usage(folder).free, swap=psutil.swap_memory().used)
         append(folder / "samples.jsonl", sample)
@@ -120,7 +121,7 @@ async def record_stream(process, path):
             continue
         if "{" in raw:
             raw, _ = json.JSONDecoder().raw_decode(raw[raw.index("{"):])
-        append(path, dict(t=time.time(), reading=raw))
+        append(path, dict(t=time.time(), mono=time.monotonic(), reading=raw))
     raise RuntimeError(f"Unexpected end of {path.name}")
 
 

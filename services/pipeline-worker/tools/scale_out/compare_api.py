@@ -18,13 +18,17 @@ async def instruction():
     return (await asyncio.to_thread(sys.stdin.readline)).strip()
 
 
-def record_response(output, trace, start, response):
+def record_response(output, trace, start, response, monotonic_start=None):
     end = time.time()
+    monotonic_end = time.monotonic()
     status = response.status_code if response else 0
     video = response.json()["video_id"] if status == 202 else None
     echo = response is not None and response.headers.get("X-Trace-Id") == str(trace)
-    output.write(json.dumps(dict(trace=str(trace), start=start, due=start, end=end,
-                                 status=status, video=video, echo=echo)) + "\n")
+    record = dict(trace=str(trace), start=start, due=start, end=end,
+                  status=status, video=video, echo=echo)
+    if monotonic_start is not None:
+        record.update(monotonic_start=monotonic_start, monotonic_end=monotonic_end)
+    output.write(json.dumps(record) + "\n")
 
 
 def k6_environment(user, port):
@@ -59,6 +63,8 @@ async def run_k6(folder, user, port):
 
 async def run(folder, user, count, legacy):
     stats = dict(mode="http")
+    if int(os.environ.get("PER_MINUTE", "0")):
+        stats["clock_path"] = str(folder / "ingress-clock.jsonl")
     url = URL + ("_before" if legacy else "")
     payload = ExternalUrlVideoCreateRequest(
         title="scale-out", category="IT", input_type="EXTERNAL_URL", source_url="https://youtu.be/offline",

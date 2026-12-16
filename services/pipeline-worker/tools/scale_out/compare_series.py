@@ -46,11 +46,14 @@ def stage_attempts(folder, timestamp):
 def aligned_readings(folder, tag, times, clock=None):
     raw = [row for row in read_lines(folder / (tag + ".jsonl")) if row["reading"] and
            (tag != "docker" or isinstance(row["reading"], dict))]
-    stamps = np.array([r["t"] for r in raw])
-    if not len(stamps):
+    if not raw:
         raise ValueError(f"No {tag} samples")
-    if clock is not None:
-        stamps = np.array([clock.relative_time(stamp) for stamp in stamps])
+    if clock is not None and all("mono" in row for row in raw):
+        stamps = np.array([clock.as_elapsed_time(row["mono"]) for row in raw])
+    elif clock is not None and clock.wall_monotonic:
+        stamps = np.array([clock.relative_time(row["t"]) for row in raw])
+    else:
+        stamps = np.array([row["t"] for row in raw])
     for t in times:
         idx = np.argmin(abs(stamps-t))
         yield raw[idx]["reading"], round(stamps[idx]-t, 4)
@@ -124,7 +127,7 @@ def aligned(folder, start, stop, requests, result, events, *, samples=None, cloc
     counts = counters(requests, result["terminal"], events, start)
     times = start + np.arange(int(np.ceil(stop-start)))
     docker = list(aligned_readings(folder, "docker", times, clock))
-    gpu = list(aligned_readings(folder, "gpu", times)) if (folder / "gpu.jsonl").exists() else []
+    gpu = list(aligned_readings(folder, "gpu", times, clock)) if (folder / "gpu.jsonl").exists() else []
     for i, t in enumerate(times):
         sample = samples[int(np.argmin(abs(stamps-t)))]
         row = base_fields(sample, start)
@@ -138,21 +141,65 @@ def aligned(folder, start, stop, requests, result, events, *, samples=None, cloc
         yield row
 
 
+def load_ingress_clock(folder):
+    path = folder / "ingress-clock.jsonl"
+    if not path.is_file():
+        return None
+    return {row["trace"]: row for row in read_lines(path)}
+
+
+def has_monotonic_traffic(result, requests, *, rate, ingress):
+    if not requests:
+        return False
+    terminals_have_mono = all("mono" in event for event in result["terminal"].values())
+    if not terminals_have_mono:
+        return False
+    if rate:
+        return ingress is not None and all(req.get("trace") in ingress for req in requests)
+    return all("monotonic_start" in req and "monotonic_end" in req for req in requests)
+
+
+def _anchor_hints(result, requests, *, rate, ingress, monotonic_traffic):
+    if not monotonic_traffic:
+        return None, None
+    if "start" in result and "mono" in result:
+        return result["start"] - result["mono"], None
+    if rate:
+        return None, min(ingress[req["trace"]]["start"] for req in requests)
+    first = min(requests, key=lambda req: req["monotonic_start"])
+    return first["due"] - first["monotonic_start"], None
+
+
 def export(folder):
     result = json.loads((folder / "result.json").read_text())
     args = result["args"]
+    rate = bool(args["rate"])
     requests = responses(folder, args["rate"])
     start = min(x["due"] for x in requests)
     samples = read_lines(folder / "samples.jsonl")
-    clock = SampleClock(samples, start)
-    if args["rate"]:
-        clock.align_traffic(result, requests)
+    ingress = load_ingress_clock(folder) if rate else None
+    monotonic_traffic = has_monotonic_traffic(result, requests, rate=rate, ingress=ingress)
+    anchor_offset, anchor_mono = _anchor_hints(
+        result, requests, rate=rate, ingress=ingress, monotonic_traffic=monotonic_traffic,
+    )
+    clock = SampleClock(
+        samples,
+        start,
+        allow_wall_rollback=monotonic_traffic,
+        anchor_offset=anchor_offset,
+        anchor_mono=anchor_mono,
+    )
+    if rate or monotonic_traffic:
+        clock.align_traffic(result, requests, ingress=ingress, preserve_due=rate)
+        start = min(x["due"] for x in requests)
         events = list(stage_attempts(folder, clock.as_elapsed_time))
+        timeline_clock = clock
     else:
         events = list(stage_attempts(folder, clock.as_wall_time))
+        timeline_clock = None
     stop = result.get("drained") or result["stopped"]
     timeline = list(aligned(folder, start, stop, requests, result, events,
-                            samples=samples, clock=clock if args["rate"] else None))
+                            samples=samples, clock=timeline_clock))
     table(folder / "timeline.csv", timeline)
     events = [event for event in events if "t" in event]
     table(folder / "durations.csv", events)

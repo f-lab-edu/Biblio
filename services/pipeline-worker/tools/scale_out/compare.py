@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import psutil
+from alembic.script import ScriptDirectory
 
 from tools.contention import run
 from . import burst, compare_metrics as metrics
@@ -69,6 +70,43 @@ def source(args, service):
     if path.resolve() != path or not (path / "src").is_dir():
         raise ValueError("Expected local benchmark sources")
     return path
+
+
+def source_schema_head(api_dir: Path) -> str:
+    alembic_dir = api_dir / "alembic"
+    if not alembic_dir.is_dir():
+        raise RuntimeError(f"Missing Alembic directory: {alembic_dir}")
+    heads = ScriptDirectory(str(alembic_dir)).get_heads()
+    if len(heads) != 1:
+        raise RuntimeError(f"Expected a single Alembic head in {alembic_dir}, found {heads}")
+    return heads[0]
+
+
+def expected_schema(args) -> str:
+    head = source_schema_head(source(args, "core-api"))
+    if args.side == "before":
+        if head != BEFORE_SCHEMA:
+            raise RuntimeError(
+                f"Unexpected before source schema {head}; expected {BEFORE_SCHEMA}"
+            )
+        return head
+    if head not in AFTER_SCHEMAS:
+        raise RuntimeError(
+            f"Unsupported after source schema {head}; expected one of {sorted(AFTER_SCHEMAS)}"
+        )
+    return head
+
+
+async def verify_schema(db, args) -> str:
+    expected = expected_schema(args)
+    rows = await db.fetch("SELECT version_num FROM alembic_version")
+    versions = [row["version_num"] for row in rows]
+    if versions != [expected]:
+        actual = versions[0] if len(versions) == 1 else versions
+        raise RuntimeError(
+            f"Unexpected schema {actual} for {args.side} source; expected {expected}"
+        )
+    return expected
 
 
 async def start_api(args, folder, user):
@@ -160,6 +198,7 @@ async def drained(db, legacy):
 
 async def warm(db, api, workers, folder, args):
     started = time.time()
+    started_mono = time.monotonic()
     async with asyncio.timeout(180):
         if await reply(api, "warm") != "warm":
             raise RuntimeError("Warmup registration failed")
@@ -174,8 +213,8 @@ async def warm(db, api, workers, folder, args):
                 await asyncio.sleep(.05)
             (folder / "events.jsonl").rename(folder / "warmup.jsonl")
         await db.execute(RESET_STATS)
-    return dict(seconds=time.time()-started, video=str(await db.fetchval("SELECT id FROM video")),
-                started=started)
+    return dict(seconds=time.monotonic() - started_mono, video=str(await db.fetchval("SELECT id FROM video")),
+                started=started, mono=started_mono)
 
 
 async def fail_delivery(folder, workers, kills, signal_name):
@@ -211,10 +250,12 @@ async def complete(db, args, folder, workers, stats):
 async def observe_ready(db, folder, terminal, exclude):
     ready = await db.fetch("SELECT id,status,failed_stage,failure_code FROM video WHERE status IN ('READY','FAILED')")
     now = time.time()
+    monotonic_now = time.monotonic()
     for row in ready:
         video = str(row["id"])
         if video not in terminal and video != exclude:
-            terminal[video] = dict(t=now, status=row["status"], failed=row["failed_stage"], code=row["failure_code"])
+            terminal[video] = dict(t=now, mono=monotonic_now, status=row["status"],
+                                   failed=row["failed_stage"], code=row["failure_code"])
             metrics.append(folder / "terminal.jsonl", dict(video=video, **terminal[video]))
 
 
@@ -234,9 +275,11 @@ async def offer(db, api, workers, args, folder, stats):
                 await asyncio.wait([submit], timeout=.05)
             stats["ingress"] = json.loads(submit.result())
             stats["sent_end"] = time.time()
+            stats["sent_end_mono"] = time.monotonic()
         if workers:
             await complete(db, args, folder, workers, stats)
         stats["drained"] = time.time()
+        stats["drained_mono"] = time.monotonic()
     finally:
         if args.fault == "publish":
             await db.execute(RESTORE)
@@ -384,7 +427,7 @@ async def measure(args, folder, user, db, stats):
                     async with asyncio.timeout(args.timeout):
                         await offer(db, api, workers, args, folder, stats)
                 except TimeoutError:
-                    stats.update(timeout=True, stopped=time.time())
+                    stats.update(timeout=True, stopped=time.time(), stopped_mono=time.monotonic())
                 await metrics.statements(db, folder, "work")
                 await metrics.plans(db, folder, legacy)
                 await audit(db, args, folder, stats)
@@ -397,6 +440,7 @@ async def measure(args, folder, user, db, stats):
 async def experiment(args):
     offline()
     legacy = args.side == "before"
+    expected_schema(args)
     folder = BASE / args.name
     user = uuid4()
     if folder.resolve() != folder or folder.parent != BASE or BASE.resolve() != BASE:
@@ -413,10 +457,7 @@ async def experiment(args):
     db = await asyncpg.connect(DSN + ("_before" if legacy else ""), command_timeout=180)
     try:
         await require_empty(db)
-        version = await db.fetchval("SELECT version_num FROM alembic_version")
-        expected_versions = {BEFORE_SCHEMA} if legacy else AFTER_SCHEMAS
-        if version not in expected_versions:
-            raise RuntimeError(f"Unexpected schema {version}")
+        stats["schema"] = await verify_schema(db, args)
         await run.prepare(db)
         for queue in run.QUEUES:
             if await db.fetchval(f"SELECT EXISTS(SELECT FROM pgmq.a_{queue.lower()})"):
