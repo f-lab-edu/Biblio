@@ -185,6 +185,7 @@ class PipelineAudioPartModel(Base):
     status: Mapped[str] = mapped_column(Text(), nullable=False, default="READY")
     attempt_count: Mapped[int] = mapped_column(Integer(), nullable=False, default=0)
     message_id: Mapped[int | None] = mapped_column(BigInteger(), nullable=True)
+    stt_operation_name: Mapped[str | None] = mapped_column(Text(), nullable=True)
     result_ref: Mapped[str | None] = mapped_column(Text(), nullable=True)
     failure_code: Mapped[str | None] = mapped_column(Text(), nullable=True)
     ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

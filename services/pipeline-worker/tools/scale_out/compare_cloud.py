@@ -100,22 +100,24 @@ def gcs(action):
 
 
 def speech_client(project, uri, log):
-    submit = speech_v2.SpeechClient.batch_recognize
+    submit = speech_v2.SpeechAsyncClient.batch_recognize
     parse = stt_batch_callable._parse_batch_recognize_response
 
-    def bounded_submit(client, *, request, timeout):
+    async def bounded_submit(client, *, request, timeout, retry):
         if len(request.files) != 1 or request.files[0].uri != uri or request.config.model != "chirp_3":
             raise ValueError("Unexpected STT request")
         num = reserve("stt", log.parent.name)
         append(log, event="stt_submit", number=num)
-        return submit(client, request=request, timeout=timeout, retry=None)
+        if retry is not None:
+            raise ValueError("STT submit must disable retries")
+        return await submit(client, request=request, timeout=timeout, retry=None)
 
     def billed(response, *args, **kwargs):
         usage = getattr(response, "total_billed_duration", None)
         append(log, event="stt_billed", seconds=usage.total_seconds() if usage else None)
         return parse(response, *args, **kwargs)
 
-    speech_v2.SpeechClient.batch_recognize = bounded_submit
+    speech_v2.SpeechAsyncClient.batch_recognize = bounded_submit
     stt_batch_callable._parse_batch_recognize_response = billed
     call = stt_batch_callable.build_stt_callable(project_id=project, location="us", recognizer="",
                                                   model="chirp_3", submit_timeout_sec=15, operation_timeout_sec=90)

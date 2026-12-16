@@ -80,7 +80,7 @@ def _input() -> TranscriptionInput:
 
 
 def _adapter(*, calls: list[str], error: Exception | None = None) -> GoogleSTTAdapter:
-    async def client(audio_uri: str, trace_id: str):
+    async def client(audio_uri: str, trace_id: str, *, checkpoint=None):
         del trace_id
         calls.append(audio_uri)
         if error is not None:
@@ -367,7 +367,7 @@ async def test_passes_part_relative_kept_range_to_stt() -> None:
     )
     received: list[object] = []
 
-    async def client(audio_uri: str, trace_id: str, *, kept_range_ms=None):
+    async def client(audio_uri: str, trace_id: str, *, kept_range_ms=None, checkpoint=None):
         del audio_uri, trace_id
         received.append(kept_range_ms)
         return {

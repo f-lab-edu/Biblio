@@ -487,39 +487,61 @@ async def _serve(
     )
     stop_event = asyncio.Event()
     graceful_shutdown = asyncio.Event()
+    if isinstance(broker, PGMQBrokerClient):
+        broker.stop_claiming_when(stop_event)
     installed_signals = _install_shutdown_signals(stop_event, graceful_shutdown)
     consumer_tasks = _start_consumers(consumer, broker, consumer_specs, settings.poll_interval_sec, stop_event)
     background_tasks = [
         asyncio.create_task(coroutine) for coroutine in sampler_coroutines
     ]
-    if pgmq_pool is not None:
-        async def stop_on_disconnect() -> None:
-            await pgmq_pool.lost.wait()
-            stop_event.set()
-
-        background_tasks.append(asyncio.create_task(stop_on_disconnect()))
-    abnormal_exit = False
+    stopped = asyncio.create_task(stop_event.wait())
+    disconnected = asyncio.create_task(pgmq_pool.lost.wait()) if pgmq_pool is not None else None
+    watchers = [stopped, *([disconnected] if disconnected is not None else [])]
     try:
-        stopped = asyncio.create_task(stop_event.wait())
-        background_tasks.append(stopped)
-        done, _ = await asyncio.wait([stopped, *consumer_tasks], return_when=asyncio.FIRST_COMPLETED)
-        for task in done:
-            task.result()
+        await _wait_for_worker_shutdown(
+            consumer_tasks, stop_event, stopped, disconnected, settings.worker_shutdown_grace_sec,
+        )
         if pgmq_pool is not None and pgmq_pool.lost.is_set():
             raise ConnectionError("Pipeline worker session lost")
-    except BaseException:
-        abnormal_exit = True
-        raise
+        await _release_owned_on_graceful_shutdown(pgmq_pool, graceful_shutdown, log)
+        if pgmq_pool is not None and pgmq_pool.lost.is_set():
+            raise ConnectionError("Pipeline worker session lost")
     finally:
         stop_event.set()
-        for task in consumer_tasks:
+        tasks = [*consumer_tasks, *background_tasks, *watchers]
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*consumer_tasks, return_exceptions=True)
-        for task in background_tasks:
-            task.cancel()
-        await asyncio.gather(*background_tasks, return_exceptions=True)
-        if not abnormal_exit:
-            await _release_owned_on_graceful_shutdown(pgmq_pool, graceful_shutdown, log)
+        await asyncio.gather(*tasks, return_exceptions=True)
         for shutdown_signal in installed_signals:
             asyncio.get_running_loop().remove_signal_handler(shutdown_signal)
         log.info("pipeline worker shutdown complete")
+
+
+async def _wait_for_worker_shutdown(
+    consumers: list[asyncio.Task[None]],
+    stop_event: asyncio.Event,
+    stopped: asyncio.Task[bool],
+    disconnected: asyncio.Task[bool] | None,
+    grace_sec: float,
+) -> None:
+    watched = {*consumers, stopped}
+    if disconnected is not None:
+        watched.add(disconnected)
+    done, remaining = await asyncio.wait(watched, return_when=asyncio.FIRST_COMPLETED)
+    deadline = asyncio.get_running_loop().time() + grace_sec
+    while True:
+        if disconnected is not None and disconnected.done():
+            raise ConnectionError("Pipeline worker session lost")
+        for task in done:
+            task.result()
+        if not stop_event.is_set():
+            raise RuntimeError("Pipeline consumer exited before shutdown")
+        if not any(task in remaining for task in consumers):
+            return
+        done, remaining = await asyncio.wait(
+            remaining,
+            timeout=max(0, deadline - asyncio.get_running_loop().time()),
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if not done:
+            raise TimeoutError("Pipeline worker shutdown grace period expired")

@@ -4,10 +4,12 @@ from types import SimpleNamespace
 import google.cloud.speech_v2 as speech_v2
 import pytest
 from google.api_core import exceptions as google_exceptions
+from google.api_core import operation_async
+from google.longrunning import operations_pb2
 from google.rpc import code_pb2
 from loguru import logger
 
-from src.infra.ai.google_stt_adapter import ExternalAIAdapterError
+from src.infra.ai.google_stt_adapter import ExternalAIAdapterError, STTOperationCheckpoint
 from src.infra.ai.stt_batch_callable import (
     _parse_batch_recognize_response,
     build_poll_retry,
@@ -460,19 +462,21 @@ class _FlakyOperation:
         self._poll_errors = list(poll_errors)
         self._response = response
         self.poll_count = 0
-        self.result_timeout: int | None = None
+        self.operation = SimpleNamespace(name="projects/test/locations/us/operations/1", done=False)
 
-    def _poll(self) -> SimpleNamespace:
+    async def _poll(self) -> SimpleNamespace:
         self.poll_count += 1
         if self._poll_errors:
             raise self._poll_errors.pop(0)
         return self._response
 
-    def result(self, timeout: int | None = None, retry=None) -> SimpleNamespace:
-        self.result_timeout = timeout
-        if retry is None:
-            return self._poll()
-        return retry(self._poll)()
+    async def done(self, *, retry) -> bool:
+        await retry(self._poll)()
+        self.operation.done = True
+        return True
+
+    async def result(self) -> SimpleNamespace:
+        return self._response
 
 
 def _empty_response() -> SimpleNamespace:
@@ -484,13 +488,13 @@ def _install_fake_speech_client(monkeypatch: pytest.MonkeyPatch, operation: _Fla
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
-        def batch_recognize(self, request=None, timeout=None) -> _FlakyOperation:  # noqa: ARG002
+        async def batch_recognize(self, request=None, timeout=None, retry=None) -> _FlakyOperation:  # noqa: ARG002
             return operation
 
-    monkeypatch.setattr(speech_v2, "SpeechClient", _FakeSpeechClient)
+    monkeypatch.setattr(speech_v2, "SpeechAsyncClient", _FakeSpeechClient)
 
 
-def _run_stt_callable(operation_timeout_sec: int = 900) -> None:
+def _run_stt_callable(operation_timeout_sec: float = 900) -> None:
     stt_callable = build_stt_callable(
         project_id="test-project",
         location="us",
@@ -505,17 +509,18 @@ def _run_stt_callable(operation_timeout_sec: int = 900) -> None:
 class TestOperationPollRetry:
     """조회 RPC가 일시 오류로 실패해도 진행 중인 STT 작업을 버리지 않는지 확인한다."""
 
-    def test_retries_resource_exhausted(self) -> None:
+    @pytest.mark.asyncio
+    async def test_retries_resource_exhausted(self) -> None:
         retry = build_poll_retry()
         attempts: list[int] = []
 
-        def flaky_poll() -> str:
+        async def flaky_poll() -> str:
             attempts.append(1)
             if len(attempts) == 1:
                 raise google_exceptions.ResourceExhausted("429 Resource has been exhausted")
             return "done"
 
-        assert retry(flaky_poll)() == "done"
+        assert await retry(flaky_poll)() == "done"
         assert len(attempts) == 2
 
     @pytest.mark.parametrize(
@@ -525,29 +530,31 @@ class TestOperationPollRetry:
             google_exceptions.DeadlineExceeded("504"),
         ],
     )
-    def test_retries_other_transient_errors(self, error: Exception) -> None:
+    @pytest.mark.asyncio
+    async def test_retries_other_transient_errors(self, error: Exception) -> None:
         retry = build_poll_retry()
         attempts: list[int] = []
 
-        def flaky_poll() -> str:
+        async def flaky_poll() -> str:
             attempts.append(1)
             if len(attempts) == 1:
                 raise error
             return "done"
 
-        assert retry(flaky_poll)() == "done"
+        assert await retry(flaky_poll)() == "done"
         assert len(attempts) == 2
 
-    def test_does_not_retry_invalid_argument(self) -> None:
+    @pytest.mark.asyncio
+    async def test_does_not_retry_invalid_argument(self) -> None:
         retry = build_poll_retry()
         attempts: list[int] = []
 
-        def always_invalid() -> str:
+        async def always_invalid() -> str:
             attempts.append(1)
             raise google_exceptions.InvalidArgument("bad request")
 
         with pytest.raises(google_exceptions.InvalidArgument):
-            retry(always_invalid)()
+            await retry(always_invalid)()
         assert len(attempts) == 1
 
     def test_stt_callable_survives_rate_limited_poll(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -561,10 +568,73 @@ class TestOperationPollRetry:
 
         assert operation.poll_count == 2
 
-    def test_stt_callable_keeps_operation_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        operation = _FlakyOperation([], _empty_response())
-        _install_fake_speech_client(monkeypatch, operation)
+    def test_stt_callable_bounds_operation_wait(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        class PendingOperation(_FlakyOperation):
+            async def done(self, *, retry) -> bool:
+                await asyncio.Event().wait()
+                return False
 
-        _run_stt_callable(operation_timeout_sec=600)
+        _install_fake_speech_client(monkeypatch, PendingOperation([], _empty_response()))
 
-        assert operation.result_timeout == 600
+        with pytest.raises(ExternalAIAdapterError, match="operation timed out"):
+            _run_stt_callable(operation_timeout_sec=0.01)
+
+
+@pytest.mark.asyncio
+async def test_cancelling_local_poll_resumes_checkpoint_without_resubmitting(monkeypatch):
+    operation_name = "projects/test/locations/us/operations/accepted"
+    polling = asyncio.Event()
+    remote_done = asyncio.Event()
+    names = []
+    submissions = []
+
+    class FakeSpeechClient:
+        def __init__(self, **kwargs):
+            self.transport = SimpleNamespace(operations_client=self)
+
+        async def batch_recognize(self, *, request, timeout, retry):
+            assert retry is None
+            submissions.append(request)
+            return operation_async.from_gapic(
+                operations_pb2.Operation(name=operation_name),
+                self,
+                speech_v2.BatchRecognizeResponse,
+            )
+
+        async def get_operation(self, name, *, metadata, retry):
+            assert names == [operation_name]
+            assert name == operation_name
+            polling.set()
+            await remote_done.wait()
+            operation = operations_pb2.Operation(name=name, done=True)
+            operation.response.Pack(speech_v2.BatchRecognizeResponse.pb(speech_v2.BatchRecognizeResponse()))
+            return operation
+
+        async def cancel_operation(self, *_args, **_kwargs):
+            pytest.fail("Cancelling a local poll must leave the remote operation running")
+
+    async def save(expected, name):
+        assert expected is None
+        names.append(name)
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(speech_v2, "SpeechAsyncClient", FakeSpeechClient)
+    recognize = build_stt_callable(
+        project_id="test", location="us", recognizer="", model="chirp_3",
+        submit_timeout_sec=10, operation_timeout_sec=10,
+    )
+    first = asyncio.create_task(
+        recognize("gs://bucket/audio", "trace", checkpoint=STTOperationCheckpoint(None, save))
+    )
+    async with asyncio.timeout(2):
+        await polling.wait()
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        remote_done.set()
+        result = await recognize(
+            "gs://bucket/audio", "trace", checkpoint=STTOperationCheckpoint(names[0], save),
+        )
+
+    assert result["segments"] == []
+    assert len(submissions) == 1

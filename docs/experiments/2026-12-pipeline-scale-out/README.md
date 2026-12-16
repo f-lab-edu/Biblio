@@ -999,6 +999,8 @@ python3 artifacts/load-tests/2026-12-pipeline-scale-out/billable-e2e/verify.py
   2. 워커 로그에서 세션 단절 종료(`Pipeline worker session lost`) 뒤 새 기동 완료(`pipeline worker ready queues=...`)가 기록됐는지 확인한다.
   3. PostgreSQL에서 `pg_stat_activity`의 `application_name = 'pipeline-owner'` 연결이 복구되고, `pipeline_consumer_slot`에 중단된 이전 소유자 슬롯이 남지 않으며 큐 메시지가 다시 소비되는지 확인한다.
   4. `docker compose stop pipeline-worker` 실행 시 워커가 자동 재기동되지 않고 정지 상태를 유지하는지 확인한다.
+- **정상 종료와 STT 인계**. `SIGTERM` 또는 `SIGINT`를 받으면 신규 claim을 멈추고 소유 세션을 유지한 채 처리 중인 메시지의 ACK까지 기다린다. 워커 유예 시간은 `WORKER_SHUTDOWN_GRACE_SEC`(기본 1200초), Compose의 강제 종료 대기 시간은 `PIPELINE_CONTAINER_STOP_GRACE_PERIOD`(기본 21분)로 설정한다. 워커 설정을 늘리면 컨테이너에도 종료 정리에 필요한 시간을 더해 적용한다. 배포 전에 Alembic `0021_stt_operation_checkpoint`를 적용한다.
+- STT는 결과 파일이 저장돼 있으면 이를 재사용하고, 결과 파일 생성 전이라도 원격 접수 번호가 저장돼 있으면 기존 작업을 조회한다. 로컬 조회 취소, 조회 시간 초과, DB 세션 상실이나 강제 종료 뒤에도 원격 연산은 계속될 수 있어 서로 다른 작업의 원격 동시 실행 수가 큐 슬롯 수를 넘을 수 있다. 원격 접수 후 번호 저장 전 프로세스·DB가 중단되면 같은 작업이 다시 제출될 수 있다. 번호가 저장돼도 공급자에서 그 번호로 결과를 조회할 수 있어야 재개된다.
 
 ## 재현 조건
 

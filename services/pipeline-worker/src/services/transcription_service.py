@@ -1,3 +1,4 @@
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -8,6 +9,7 @@ from loguru import logger
 from src.infra.ai.google_stt_adapter import (
     GoogleSTTAdapter,
     KeptRangeMs,
+    STTOperationCheckpoint,
 )
 from src.infra.db.transcription_repository import (
     TranscriptionInput,
@@ -86,6 +88,7 @@ class TranscriptionService:
             artifact_path = Path(directory) / "result.json"
             artifact, reused = await self._load_or_transcribe(
                 message,
+                message_id=context.message_id,
                 input_record=input_record,
                 result_ref=result_ref,
                 artifact_path=artifact_path,
@@ -127,6 +130,7 @@ class TranscriptionService:
         self,
         message: TranscribePartMessage,
         *,
+        message_id: int,
         input_record: TranscriptionInput,
         result_ref: str,
         artifact_path: Path,
@@ -142,10 +146,15 @@ class TranscriptionService:
             )
 
         started_at = perf_counter()
+        checkpoint = STTOperationCheckpoint(
+            input_record.stt_operation_name,
+            partial(self._save_stt_operation, message, message_id),
+        )
         result = await self._stt.transcribe(
             audio_uri=self._storage.object_uri(input_record.audio_gcs_path),
             trace_id=str(message.trace_id),
             kept_range_ms=self._kept_range_ms(message.part_index, input_record),
+            checkpoint=checkpoint,
         )
         artifact = TranscriptionArtifact.from_result(
             pipeline_run_id=message.pipeline_run_id,
@@ -176,6 +185,14 @@ class TranscriptionService:
             segment_count=len(artifact.segments),
         ).info("transcription.result.uploaded")
         return artifact, False
+
+    async def _save_stt_operation(
+        self, message: TranscribePartMessage, message_id: int,
+        expected: str | None, operation_name: str | None,
+    ) -> None:
+        await self._repository.save_stt_operation(
+            message, message_id=message_id, expected=expected, operation_name=operation_name,
+        )
 
     def _kept_range_ms(
         self,

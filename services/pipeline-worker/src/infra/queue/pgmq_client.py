@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -130,6 +131,10 @@ class PGMQBrokerClient(BrokerClient):
     def __init__(self, pool: WorkerSession) -> None:
         self._pool = pool
         self._positions: dict[str, _ScanPosition] = {}
+        self._stop_claims: asyncio.Event | None = None
+
+    def stop_claiming_when(self, stopped: asyncio.Event) -> None:
+        self._stop_claims = stopped
 
     async def enqueue(self, queue_name: str, payload: dict) -> None:
         async with self._pool.acquire() as connection:
@@ -162,6 +167,8 @@ class PGMQBrokerClient(BrokerClient):
             position = None
         lower = position.visible_at if position else None
         async with self._pool.acquire() as connection:
+            if self._stop_claims is not None and self._stop_claims.is_set():
+                return None
             row = await connection.fetchrow(query, queue_name, self._pool.owner, lower)
         if row is None:
             return None

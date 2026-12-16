@@ -3,6 +3,8 @@ import asyncio
 import os
 from contextlib import AsyncExitStack
 from dataclasses import replace
+from datetime import UTC, datetime
+from threading import Event
 from uuid import uuid4
 
 import asyncpg
@@ -12,17 +14,19 @@ from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from src.bootstrap import build_worker_engine
+from src.bootstrap import _serve, build_worker_engine
+from src.config.settings import Settings
 from src.infra.ai.retry_policy import INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE
-from src.infra.db.models import Base, PipelineRunModel, VideoModel
+from src.infra.db.models import Base, PipelineAudioPartModel, PipelineRunModel, VideoModel
 from src.infra.db.normalization_repository import NormalizationRepository
 from src.infra.db.pipeline_work_repository import PipelineWorkRepository
 from src.infra.db.stage_message_guard import SqlAlchemyStageMessageClaimer
+from src.infra.db.transcription_repository import TranscriptionRepository
 from src.infra.queue.consumer import PipelineWorkerConsumer, StageHandlerResult
 from src.infra.queue.pgmq_client import PGMQBrokerClient
 from src.infra.queue.transactional_pgmq import TransactionalPGMQPublisher
 from src.infra.queue.worker_session import WorkerCapacityError, WorkerSession
-from src.schemas.messages import MessageType
+from src.schemas.messages import MessageType, TranscribePartMessage
 from src.services.stage_delivery import execute_stage
 from src.telemetry.performance_sampler import collect_queue_sample, run_queue_sampler
 
@@ -706,3 +710,98 @@ async def test_non_object_jsonb_is_quarantined_while_valid_messages_continue_on_
     assert await db.fetchval("SELECT count(*) FROM pgmq.a_normalize_video") == 7
     assert await db.fetchval("SELECT count(*) FROM pipeline_consumer_slot WHERE owner IS NOT NULL") == 0
     assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0
+
+
+@pytest.mark.parametrize("lose_owner", [False, True])
+async def test_signal_drains_running_delivery_before_releasing_postgres_slot(
+    postgres, monkeypatch, lose_owner,
+):
+    db, factory, worker = postgres
+    [video_id, next_video_id] = await seed(factory, 2)
+    repo = PipelineWorkRepository(factory)
+    for key in (video_id, next_video_id):
+        await repo.start_pipeline_run(key, "v1", trace_id=uuid4())
+
+    owner, broker = await worker(limit=1)
+    _, peer = await worker(limit=1)
+    loop = asyncio.get_running_loop()
+    reading = asyncio.Event()
+    finish = Event()
+    events = []
+
+    def capture_signals(stop_event, graceful):
+        events.extend((stop_event, graceful))
+        return []
+
+    def blocking_provider():
+        loop.call_soon_threadsafe(reading.set)
+        assert finish.wait(8)
+
+    async def handle(context):
+        assert context.message.video_id == video_id
+        await asyncio.to_thread(blocking_provider)
+        return StageHandlerResult("SUCCEEDED")
+
+    monkeypatch.setattr("src.bootstrap._install_shutdown_signals", capture_signals)
+    settings = Settings.model_construct(worker_queues=[MessageType.NORMALIZE_VIDEO], normalization_concurrency=1)
+    consumer = PipelineWorkerConsumer({MessageType.NORMALIZE_VIDEO: handle})
+    serving = asyncio.create_task(_serve(settings, consumer, broker, owner, factory))
+    try:
+        async with asyncio.timeout(5):
+            await reading.wait()
+            for event in events:
+                event.set()
+            assert not await peer.consume(QUEUE)
+            assert await db.fetchval("SELECT owner FROM pipeline_consumer_slot") == owner.owner
+            if lose_owner:
+                async with owner.acquire() as connection:
+                    pid = connection.get_server_pid()
+                assert await db.fetchval("SELECT pg_terminate_backend($1)", pid)
+                with pytest.raises(ConnectionError, match="session lost"):
+                    await serving
+                [interrupted] = await peer.consume(QUEUE)
+                assert interrupted.payload["video_id"] == str(video_id)
+                assert interrupted.read_ct == 1 and interrupted.handoff_count == 1
+                await peer.ack(QUEUE, interrupted.receipt_handle)
+                return
+            finish.set()
+            await serving
+            [next_message] = await peer.consume(QUEUE)
+            assert next_message.payload["video_id"] == str(next_video_id)
+            assert next_message.read_ct == 1 and next_message.handoff_count == 0
+            assert await db.fetchval("SELECT count(*) FROM pgmq.a_normalize_video") == 1
+            await peer.ack(QUEUE, next_message.receipt_handle)
+    finally:
+        finish.set()
+        if not serving.done():
+            serving.cancel()
+            await asyncio.gather(serving, return_exceptions=True)
+
+
+async def test_stt_checkpoint_survives_repository_recreation_and_rejects_stale_receipt(postgres):
+    _, factory, _ = postgres
+    [video_id] = await seed(factory, 1)
+    run_id, part_id = uuid4(), uuid4()
+    message = TranscribePartMessage(
+        message_type=MessageType.TRANSCRIBE_PART, payload_version="v1", issued_at=datetime.now(UTC),
+        trace_id=uuid4(), attempt=1, video_id=video_id, pipeline_run_id=run_id, audio_part_id=part_id,
+        part_index=0, stt_model_version="chirp_3",
+    )
+    async with factory.begin() as session:
+        session.add(PipelineRunModel(
+            id=run_id, video_id=video_id, pipeline_version="v1", is_active=True, status="RUNNING",
+        ))
+        await session.flush()
+        session.add(PipelineAudioPartModel(
+            audio_part_id=part_id, pipeline_run_id=run_id, part_index=0, start_ms=0, end_ms=1000,
+            audio_gcs_path="audio.flac", stt_model_version="chirp_3", status="RUNNING", message_id=41,
+        ))
+
+    repo = TranscriptionRepository(session_factory=factory, publisher=TransactionalPGMQPublisher())
+    name = "projects/test/locations/us/operations/accepted"
+    await repo.save_stt_operation(message, message_id=41, expected=None, operation_name=name)
+    resumed = TranscriptionRepository(session_factory=factory, publisher=TransactionalPGMQPublisher())
+    with pytest.raises(RuntimeError, match="operation changed"):
+        await resumed.save_stt_operation(message, message_id=99, expected=name, operation_name=None)
+    part = await resumed.load_input(message, message_id=41)
+    assert part is not None and part.stt_operation_name == name

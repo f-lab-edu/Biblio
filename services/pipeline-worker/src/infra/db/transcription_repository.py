@@ -15,6 +15,7 @@ class TranscriptionInput:
     audio_gcs_path: str
     start_ms: int
     end_ms: int
+    stt_operation_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +46,7 @@ class TranscriptionRepository:
                     PipelineAudioPartModel.audio_gcs_path,
                     PipelineAudioPartModel.start_ms,
                     PipelineAudioPartModel.end_ms,
+                    PipelineAudioPartModel.stt_operation_name,
                 )
                 .join(PipelineRunModel, PipelineRunModel.id == PipelineAudioPartModel.pipeline_run_id)
                 .join(VideoModel, VideoModel.id == PipelineRunModel.video_id)
@@ -60,7 +62,24 @@ class TranscriptionRepository:
             )).one_or_none()
             if row is None:
                 return None
-            return TranscriptionInput(audio_gcs_path=row.audio_gcs_path, start_ms=row.start_ms, end_ms=row.end_ms)
+            return TranscriptionInput(
+                audio_gcs_path=row.audio_gcs_path, start_ms=row.start_ms, end_ms=row.end_ms,
+                stt_operation_name=row.stt_operation_name,
+            )
+
+    async def save_stt_operation(
+        self,
+        message: TranscribePartMessage,
+        *,
+        message_id: int,
+        expected: str | None,
+        operation_name: str | None,
+    ) -> None:
+        async with self._session_factory.begin() as session:
+            _, _, part, reason = await self._lock_work(session, message, message_id)
+            if reason is not None or part is None or part.stt_operation_name != expected:
+                raise RuntimeError("Transcription operation changed before checkpoint")
+            part.stt_operation_name = operation_name
 
     async def complete(
         self,

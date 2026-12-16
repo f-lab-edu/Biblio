@@ -5,8 +5,10 @@ from time import perf_counter
 from typing import Any
 
 from google.api_core import exceptions as google_exceptions
+from google.api_core import operation_async
 from google.api_core import retry as google_retry
 from google.api_core.client_options import ClientOptions
+from google.longrunning import operations_pb2
 from google.rpc import code_pb2
 from loguru import logger
 
@@ -14,6 +16,7 @@ from src.infra.ai.google_stt_adapter import (
     ExternalAIAdapterError,
     KeptRangeMs,
     STTCallable,
+    STTOperationCheckpoint,
     TranscriptWordDTO,
     is_word_in_range,
     segments_from_words,
@@ -32,15 +35,18 @@ _FILE_ERROR_POLICY = {
 
 # 작업 상태 조회(GetOperation)만의 재시도 정책. 작업 완료를 기다리는 폴링 주기와는 별개다.
 # 조회 호출 한 번이 일시 오류로 실패해도 이미 서버에서 진행 중인 STT 작업을 버리지 않게 한다.
+_POLL_INITIAL_SEC = 1.0
+_POLL_MAXIMUM_SEC = 20.0
+_POLL_MULTIPLIER = 1.5
 _POLL_RETRY_INITIAL_SEC = 1.0
 _POLL_RETRY_MAXIMUM_SEC = 10.0
 _POLL_RETRY_MULTIPLIER = 2.0
 _POLL_RETRY_TIMEOUT_SEC = 300.0
 
 
-def build_poll_retry() -> google_retry.Retry:
+def build_poll_retry() -> google_retry.AsyncRetry:
     """Return the retry policy applied to each BatchRecognize status poll."""
-    return google_retry.Retry(
+    return google_retry.AsyncRetry(
         predicate=google_retry.if_exception_type(
             google_exceptions.ResourceExhausted,
             google_exceptions.ServiceUnavailable,
@@ -200,6 +206,50 @@ def _parse_batch_recognize_response(
     }
 
 
+def _map_google_error(exc: Exception, *, trace_id: str, stage: str) -> ExternalAIAdapterError:
+    if isinstance(exc, google_exceptions.RetryError):
+        exc = exc.cause
+    if isinstance(exc, (TimeoutError, google_exceptions.DeadlineExceeded)):
+        return ExternalAIAdapterError(
+            code="TIMEOUT",
+            message=f"STT {stage} timed out",
+            trace_id=trace_id,
+            provider="google-stt",
+            retryable=stage != "submit",
+        )
+    if isinstance(exc, google_exceptions.ServiceUnavailable):
+        return ExternalAIAdapterError(
+            code="UNAVAILABLE",
+            message=f"STT {stage} unavailable",
+            trace_id=trace_id,
+            provider="google-stt",
+            retryable=stage != "submit",
+        )
+    if isinstance(exc, google_exceptions.ResourceExhausted):
+        return ExternalAIAdapterError(
+            code="RATE_LIMITED",
+            message=f"STT {stage} rate limited",
+            trace_id=trace_id,
+            provider="google-stt",
+            retryable=stage != "submit",
+        )
+    if isinstance(exc, google_exceptions.InvalidArgument):
+        return ExternalAIAdapterError(
+            code="INVALID_REQUEST",
+            message=f"STT {stage} invalid request",
+            trace_id=trace_id,
+            provider="google-stt",
+            retryable=False,
+        )
+    return ExternalAIAdapterError(
+        code="INTERNAL_ERROR",
+        message=f"STT {stage} failed: {exc}",
+        trace_id=trace_id,
+        provider="google-stt",
+        retryable=False,
+    )
+
+
 def build_stt_callable(
     *,
     project_id: str,
@@ -209,63 +259,18 @@ def build_stt_callable(
     submit_timeout_sec: int,
     operation_timeout_sec: int,
 ) -> STTCallable:
-    """Return an async callable(audio_uri, trace_id) -> dict compatible with STTCallable.
-
-    Uses google.cloud.speech_v2 BatchRecognize with inline response.
-    The actual SDK call is blocking, so it runs in asyncio.to_thread.
-    """
-    from google.cloud.speech_v2 import SpeechClient
+    """Build an async STT callable that can resume a previously accepted operation."""
+    from google.cloud.speech_v2 import SpeechAsyncClient
     from google.cloud.speech_v2.types import cloud_speech
 
     recognizer_name = recognizer or f"projects/{project_id}/locations/{location}/recognizers/_"
 
-    client = SpeechClient(client_options=ClientOptions(
+    client = SpeechAsyncClient(client_options=ClientOptions(
         api_endpoint=f"{location}-speech.googleapis.com"
     ))
     poll_retry = build_poll_retry()
 
-    def _map_google_error(exc: Exception, *, trace_id: str, stage: str) -> ExternalAIAdapterError:
-        if isinstance(exc, google_exceptions.DeadlineExceeded):
-            return ExternalAIAdapterError(
-                code="TIMEOUT",
-                message=f"STT {stage} timed out",
-                trace_id=trace_id,
-                provider="google-stt",
-                retryable=True,
-            )
-        if isinstance(exc, google_exceptions.ServiceUnavailable):
-            return ExternalAIAdapterError(
-                code="UNAVAILABLE",
-                message=f"STT {stage} unavailable",
-                trace_id=trace_id,
-                provider="google-stt",
-                retryable=True,
-            )
-        if isinstance(exc, google_exceptions.ResourceExhausted):
-            return ExternalAIAdapterError(
-                code="RATE_LIMITED",
-                message=f"STT {stage} rate limited",
-                trace_id=trace_id,
-                provider="google-stt",
-                retryable=True,
-            )
-        if isinstance(exc, google_exceptions.InvalidArgument):
-            return ExternalAIAdapterError(
-                code="INVALID_REQUEST",
-                message=f"STT {stage} invalid request",
-                trace_id=trace_id,
-                provider="google-stt",
-                retryable=False,
-            )
-        return ExternalAIAdapterError(
-            code="INTERNAL_ERROR",
-            message=f"STT {stage} failed: {exc}",
-            trace_id=trace_id,
-            provider="google-stt",
-            retryable=False,
-        )
-
-    def _sync_batch_recognize(audio_uri: str, trace_id: str) -> dict:
+    async def submit(audio_uri: str, trace_id: str) -> operation_async.AsyncOperation:
         config = cloud_speech.RecognitionConfig(
             auto_decoding_config=cloud_speech.AutoDetectDecodingConfig(),
             language_codes=["ko-KR"],
@@ -284,19 +289,59 @@ def build_stt_callable(
             ),
         )
         try:
-            operation = client.batch_recognize(request=request, timeout=submit_timeout_sec)
+            return await client.batch_recognize(
+                request=request, timeout=submit_timeout_sec, retry=None,
+            )
         except Exception as exc:
             raise _map_google_error(exc, trace_id=trace_id, stage="submit") from exc
 
+    async def recognize(
+        audio_uri: str, trace_id: str, kept_range_ms: KeptRangeMs | None,
+        checkpoint: STTOperationCheckpoint | None,
+    ) -> dict:
+        if checkpoint is not None and checkpoint.name is not None:
+            operation = operation_async.from_gapic(
+                operations_pb2.Operation(name=checkpoint.name),
+                client.transport.operations_client,
+                cloud_speech.BatchRecognizeResponse,
+            )
+        else:
+            operation = await submit(audio_uri, trace_id)
+            if not operation.operation.name:
+                raise _stt_parse_error("STT response omitted the operation name", trace_id)
+            if checkpoint is not None:
+                await checkpoint.update(operation.operation.name)
+
         try:
-            return operation.result(timeout=operation_timeout_sec, retry=poll_retry)
+            poll_delays = google_retry.exponential_sleep_generator(
+                initial=_POLL_INITIAL_SEC, maximum=_POLL_MAXIMUM_SEC, multiplier=_POLL_MULTIPLIER,
+            )
+            async with asyncio.timeout(operation_timeout_sec):
+                while not await operation.done(retry=poll_retry):
+                    await asyncio.sleep(next(poll_delays))
+                response = await operation.result()
+            return _parse_batch_recognize_response(response, model, trace_id, kept_range_ms)
         except Exception as exc:
-            raise _map_google_error(exc, trace_id=trace_id, stage="operation") from exc
+            status = operation.operation
+            if status.done and status.HasField("error"):
+                provider_error = google_exceptions.from_grpc_status(status.error.code, status.error.message)
+            else:
+                provider_error = exc
+            error = exc if isinstance(exc, ExternalAIAdapterError) else _map_google_error(
+                provider_error, trace_id=trace_id, stage="operation",
+            )
+            # Only a terminal operation is safe to replace on a retry.
+            if error.retryable and operation.operation.done and checkpoint is not None:
+                await checkpoint.update(None)
+            if error is exc:
+                raise
+            raise error from exc
 
     async def stt_callable(
         audio_uri: str,
         trace_id: str,
         kept_range_ms: KeptRangeMs | None = None,
+        checkpoint: STTOperationCheckpoint | None = None,
     ) -> dict:
         started_at = perf_counter()
         logger.bind(
@@ -306,7 +351,7 @@ def build_stt_callable(
             provider="google-stt",
         ).info("stt.request.started")
         try:
-            response = await asyncio.to_thread(_sync_batch_recognize, audio_uri, trace_id)
+            result = await recognize(audio_uri, trace_id, kept_range_ms, checkpoint)
         except Exception as exc:
             duration_ms = (perf_counter() - started_at) * 1000
             logger.bind(
@@ -318,12 +363,6 @@ def build_stt_callable(
                 failure_code=type(exc).__name__,
             ).error("stt.request.failed")
             raise
-        result = _parse_batch_recognize_response(
-            response,
-            model,
-            trace_id=trace_id,
-            kept_range_ms=kept_range_ms,
-        )
         duration_ms = (perf_counter() - started_at) * 1000
         logger.bind(
             log_schema_version=2,
