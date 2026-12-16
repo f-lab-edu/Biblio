@@ -1002,9 +1002,18 @@ python3 artifacts/load-tests/2026-12-pipeline-scale-out/billable-e2e/verify.py
 - **정상 종료와 STT 인계**. `SIGTERM` 또는 `SIGINT`를 받으면 신규 claim을 멈추고 소유 세션을 유지한 채 처리 중인 메시지의 ACK까지 기다린다. 워커 유예 시간은 `WORKER_SHUTDOWN_GRACE_SEC`(기본 1200초), Compose의 강제 종료 대기 시간은 `PIPELINE_CONTAINER_STOP_GRACE_PERIOD`(기본 21분)로 설정한다. 워커 설정을 늘리면 컨테이너에도 종료 정리에 필요한 시간을 더해 적용한다. 배포 전에 Alembic `0021_stt_operation_checkpoint`를 적용한다.
 - STT는 결과 파일이 저장돼 있으면 이를 재사용하고, 결과 파일 생성 전이라도 원격 접수 번호가 저장돼 있으면 기존 작업을 조회한다. 로컬 조회 취소, 조회 시간 초과, DB 세션 상실이나 강제 종료 뒤에도 원격 연산은 계속될 수 있어 서로 다른 작업의 원격 동시 실행 수가 큐 슬롯 수를 넘을 수 있다. 원격 접수 후 번호 저장 전 프로세스·DB가 중단되면 같은 작업이 다시 제출될 수 있다. 번호가 저장돼도 공급자에서 그 번호로 결과를 조회할 수 있어야 재개된다.
 
+- **워커 정책 변경(C4)**. 단계별 동시 실행 상한(`queues`)·DB 연결 예산(`budget`)·ORM 풀 크기(`pool_size`)는 `pipeline_worker_policy`에 하나만 저장되며, 살아 있는 워커가 하나라도 있으면 다른 값으로 기동한 워커는 `Inconsistent limits across live pipeline workers`로 거부된다. 상한이나 풀을 바꾸려면 전체 워커를 정지하고 정책 값을 모든 워커에 똑같이 맞춘 뒤 다시 시작한다. 이때 처음 기동한 워커가 소비 슬롯을 새 상한으로 다시 만들고 중단된 배달을 다시 보이게 한다. 같은 정책으로 워커를 늘리는 것은 실행 중에도 가능하다.
+- **0016에서 0017로 전환 전 점검(G04)**. 구버전은 상태를 커밋한 뒤 큐에 발행해서, 그 사이에 멈췄다면 메시지 없이 `UPLOADED`·`DELETING` 영상이나 `DELETING` 프로젝트가 남는다. 신버전의 완료·삭제 재요청은 이런 행을 다시 발행하지 않으므로 전환 전에 찾아야 한다. 기존 마이그레이션 `0016`, `0017`은 바꾸지 않았고 `0017`이 확인하는 것은 실행 중인 `pipeline_run`뿐이다.
+  1. 구버전 API와 워커를 모두 멈춘다. 숨김 시간이 남은 메시지(`INVISIBLE_MESSAGES`의 `retry_after`)는 그 시각이 지나면 다시 보이므로, 점검은 그 뒤에 한다.
+  2. `services/core-api`에서 `DATABASE_URL=... python -m scripts.preflight_0017_delivery check`를 실행한다. 같은 SQL을 `PGOPTIONS='-c default_transaction_read_only=on' psql -v ON_ERROR_STOP=1 -f scripts/preflight_0017_delivery.sql`로 직접 실행할 수도 있다. 읽기 전용이며 아무것도 발행하지 않는다.
+  3. 큐에 메시지가 있는 행은 정상 대기이며 `WAITING_*` 개수로만 나온다. 메시지가 없는 행만 `ORPHAN_UPLOADED`, `ORPHAN_DELETING_VIDEO`, `ORPHAN_DELETING_PROJECT`로 대상별 출력된다. 삭제 중 프로젝트에 속한 영상은 프로젝트 행으로만 판단한다. `archived_copies`가 0보다 크면 발행 누락이 아니라 처리 중 중단일 수 있으니 영상 상태와 산출물을 먼저 확인한다.
+  4. **중단 기준**: `ORPHAN_*`가 하나라도 있으면(종료 코드 2) `0017`을 적용하지 않는다.
+  5. 해결은 대상마다 운영자가 판단한다. 재발행하려면 `python -m scripts.preflight_0017_delivery republish <ORPHAN 종류> <대상 ID>`를 한 건씩 실행한다. 대상 행을 잠그고 같은 점검을 다시 해서 아직 메시지가 없을 때만 한 건을 발행하며, 이미 대기 중이거나 해결됐으면 거절한다(종료 코드 3). 동시에 여러 번 실행해도 한 건만 발행된다. 자동 일괄 재발행은 제공하지 않는다.
+  6. 모든 `ORPHAN_*`가 사라질 때까지 `check`를 다시 실행하고, 비어 있으면 `0017`을 적용한다. 이 점검 도구는 실제 DB 시험이 아직 실행되지 않았다. 정적 시험만 통과했고, `0016` 기반 통합 시험(`tests/integration/test_pipeline_delivery_preflight.py`)은 `PGMQ_TEST_DATABASE_URL`을 지정해 별도로 실행해야 한다.
+
 ## 재현 조건
 
-PostgreSQL 16.15, pgvector 0.8.6, PGMQ가 설치된 전용 `biblio-pipe-db`를 사용했다. `app` DB에 기존 영상과 처리 중인 작업이 없어야 한다. `0017` 적용 전에 기존 워커가 모든 작업을 끝내도록 하고 정지한다. `0019`까지 적용하며 인덱스를 만드는 동안 쓰기가 대기할 수 있다. 새 방식과 옛 방식을 동시 실행하지 않는다. 이전에 메시지를 잃은 `UPLOADED`와 `DELETING` 행은 전환 전에 따로 확인한다. 큐 테이블에 `last_read_at`이 있고 `pgmq.send_batch`를 지원해야 한다.
+PostgreSQL 16.15, pgvector 0.8.6, PGMQ가 설치된 전용 `biblio-pipe-db`를 사용했다. `app` DB에 기존 영상과 처리 중인 작업이 없어야 한다. `0017` 적용 전에 기존 워커가 모든 작업을 끝내도록 하고 정지한다. `0019`까지 적용하며 인덱스를 만드는 동안 쓰기가 대기할 수 있다. 새 방식과 옛 방식을 동시 실행하지 않는다. 이전에 메시지를 잃은 `UPLOADED`와 `DELETING` 행은 위 운영 전제의 전환 전 점검으로 확인한다. 큐 테이블에 `last_read_at`이 있고 `pgmq.send_batch`를 지원해야 한다.
 
 시험 도구는 `app`과 해당 실험 폴더만 사용한다. 단독 접수 검증에서는 중복된 응답 ID와 추적 ID를 먼저 거르고, 같은 DB 스냅샷을 4,096행씩 읽어 영상·메시지·응답을 대조한다. 재생하려면 기존 `stt-replay-index.json`과 128개 전사 자료가 필요하다. `SCALE_ROLE_LIMITS=1`은 이 전용 DB에서 실험마다 임시 계정을 만들고 종료 시 삭제한다. 테스트는 내용을 초기화해도 되는 별도 `biblio_pipeline_test`에서 두 서비스를 순차 실행한다.
 
