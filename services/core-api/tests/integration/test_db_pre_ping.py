@@ -123,3 +123,51 @@ async def test_login_capacity_error_maps_to_retryable_api_error(postgres_url, mo
         connect.assert_awaited_once()
     finally:
         await factory.kw["bind"].dispose()
+
+
+@pytest.mark.asyncio
+async def test_idle_session_timeout_reclaims_lock_for_new_replica_and_pre_ping_reconnects(
+    postgres_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(dependencies, "API_CONNECTION_BUDGET", 1)
+    monkeypatch.setattr(dependencies, "API_IDLE_SESSION_TIMEOUT_SEC", 0.5)
+    settings = Settings.model_construct(database_url=postgres_url)
+    replica_one = _build_db_session_factory(settings)
+    replica_two = _build_db_session_factory(settings)
+    idle_closed = asyncio.Event()
+
+    try:
+        async with replica_one() as session:
+            configured_timeout = await session.scalar(text("SHOW idle_session_timeout"))
+            first_pid = await session.scalar(text("SELECT pg_backend_pid()"))
+            app_connection = await session.connection()
+            pooled_connection = await app_connection.get_raw_connection()
+            pooled_connection.driver_connection.add_termination_listener(
+                lambda _: idle_closed.set()
+            )
+
+        assert configured_timeout == "500ms"
+        assert first_pid is not None
+
+        async with replica_two() as session:
+            with pytest.raises(ServiceUnavailableError, match="budget"):
+                await session.scalar(text("SELECT 1"))
+
+        # Wait with zero checkouts on replica_one so PostgreSQL reclaims the idle session itself.
+        await asyncio.wait_for(idle_closed.wait(), timeout=3.0)
+
+        async with replica_two() as session:
+            replica_two_pid = await session.scalar(text("SELECT pg_backend_pid()"))
+        assert replica_two_pid is not None
+        assert replica_two_pid != first_pid
+
+        await replica_two.kw["bind"].dispose()
+
+        async with replica_one() as session:
+            reconnected_pid = await session.scalar(text("SELECT pg_backend_pid()"))
+        assert reconnected_pid is not None
+        assert reconnected_pid != first_pid
+    finally:
+        await replica_one.kw["bind"].dispose()
+        await replica_two.kw["bind"].dispose()

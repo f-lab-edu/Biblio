@@ -1,4 +1,5 @@
 import asyncio
+import math
 from dataclasses import dataclass, field
 from threading import RLock
 from typing import Annotated, Any
@@ -59,6 +60,29 @@ def build_dependency_container(settings: Settings | None = None) -> DependencyCo
 
 API_POOL_SIZE = 8
 API_CONNECTION_BUDGET = 32
+API_IDLE_SESSION_TIMEOUT_SEC = 30.0
+
+
+def _resolve_idle_session_timeout_ms(settings: Settings) -> int:
+    configured = getattr(settings, "db_idle_session_timeout_sec", None)
+    timeout_sec = API_IDLE_SESSION_TIMEOUT_SEC if configured is None else configured
+    if (
+        isinstance(timeout_sec, bool)
+        or not isinstance(timeout_sec, (int, float))
+        or not math.isfinite(timeout_sec)
+        or timeout_sec <= 0
+    ):
+        raise ValueError("API idle session timeout must be a positive finite number")
+    return max(1, round(timeout_sec * 1000))
+
+
+def _build_db_connect_args(settings: Settings) -> dict[str, Any]:
+    return {
+        "server_settings": {
+            "application_name": "biblio-api",
+            "idle_session_timeout": str(_resolve_idle_session_timeout_ms(settings)),
+        }
+    }
 
 
 async def _reserve_connection(connection) -> None:
@@ -77,7 +101,8 @@ def _build_db_session_factory(settings: Settings) -> async_sessionmaker[AsyncSes
         settings.database_url,
         future=True,
         pool_pre_ping=True,
-        connect_args={"server_settings": {"application_name": "biblio-api"}},
+        pool_use_lifo=True,
+        connect_args=_build_db_connect_args(settings),
         pool_size=API_POOL_SIZE,
         max_overflow=0,
     )
