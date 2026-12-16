@@ -51,6 +51,11 @@ class Settings(BaseSettings):
         alias="STAGE_MAX_DELIVERY_ATTEMPTS",
         ge=1,
     )
+    stage_max_interrupted_handoffs: int = Field(
+        default=3,
+        alias="STAGE_MAX_INTERRUPTED_HANDOFFS",
+        ge=1,
+    )
     download_timeout_sec: int = Field(default=600, alias="DOWNLOAD_TIMEOUT_SEC", ge=1)
     max_audio_duration_sec: int = Field(default=3600, alias="MAX_AUDIO_DURATION_SEC", ge=1)
     audio_part_duration_sec: int = Field(default=900, alias="AUDIO_PART_DURATION_SEC", ge=1)

@@ -40,6 +40,7 @@ async def test_pipeline_work_tables_and_active_run_index_exist(
         "pipeline_chunk_work",
         "pipeline_embedding_batch",
         "pipeline_consumer_slot",
+        "pipeline_message_handoff",
         "pipeline_worker_policy",
     }
     indexes = {row.indexname: row.indexdef for row in index_rows}
@@ -166,4 +167,23 @@ async def test_slots_require_unique_position_and_paired_ownership(session_factor
         await session.execute(insert, {"slot": 1, "owner": 1, "message": 21})
         with pytest.raises(IntegrityError):
             await session.execute(insert, {"slot": slot, "owner": owner, "message": message_id})
+        await session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_pipeline_message_handoff_enforces_positive_count_and_unique_receipt(
+    session_factory: SessionFactory,
+) -> None:
+    insert = text("""
+        INSERT INTO pipeline_message_handoff(queue_name, message_id, handoff_count)
+        VALUES (:queue, :message_id, :count)
+    """)
+    async with session_factory() as session:
+        with pytest.raises(IntegrityError):
+            await session.execute(insert, {"queue": "NORMALIZE_VIDEO", "message_id": 10, "count": 0})
+        await session.rollback()
+
+        await session.execute(insert, {"queue": "NORMALIZE_VIDEO", "message_id": 10, "count": 1})
+        with pytest.raises(IntegrityError):
+            await session.execute(insert, {"queue": "NORMALIZE_VIDEO", "message_id": 10, "count": 2})
         await session.rollback()

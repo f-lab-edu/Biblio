@@ -40,6 +40,7 @@ def test_settings_loads_defaults_from_environment(monkeypatch: pytest.MonkeyPatc
     assert settings.normalization_signed_url_ttl_sec == 8100
     assert settings.stale_processing_reclaim_sec == 1500
     assert settings.stage_max_delivery_attempts == 3
+    assert settings.stage_max_interrupted_handoffs == 3
     assert settings.chunk_overlap_sentences == 1
     assert settings.stt_location == "us"
     assert settings.vision_location == "global"
@@ -82,6 +83,7 @@ def test_settings_reads_stage_policy_overrides(
         {
             "NORMALIZATION_SIGNED_URL_TTL_SEC": "9000",
             "STAGE_MAX_DELIVERY_ATTEMPTS": "4",
+            "STAGE_MAX_INTERRUPTED_HANDOFFS": "2",
             "NORMALIZATION_CONCURRENCY": "2",
             "ENRICHMENT_CONCURRENCY": "3",
             "EMBEDDING_CONCURRENCY": "2",
@@ -95,6 +97,7 @@ def test_settings_reads_stage_policy_overrides(
 
     assert settings.normalization_signed_url_ttl_sec == 9000
     assert settings.stage_max_delivery_attempts == 4
+    assert settings.stage_max_interrupted_handoffs == 2
     assert settings.normalization_concurrency == 2
     assert settings.enrichment_concurrency == 3
     assert settings.embedding_concurrency == 2

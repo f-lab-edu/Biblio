@@ -364,3 +364,221 @@ async def test_cancelled_delivery_stops_its_session_instead_of_leaking_a_slot():
         with pytest.raises(ExceptionGroup) as caught:
             await consumer.run_forever(broker, ["PREPROCESS_REQUEST"], poll_interval_sec=0.01)
     assert any("Delivery cancelled" in str(error) for error in caught.value.exceptions)
+
+
+class _SingleMessageBroker:
+    def __init__(self, message: BrokerMessage) -> None:
+        self._messages = [message]
+        self.acked: list[tuple[str, str]] = []
+        self.retried: list[tuple[str, str, int]] = []
+
+    async def enqueue(self, queue_name: str, payload: dict) -> None:
+        del queue_name, payload
+
+    async def consume(self, queue_name: str, *, limit: int = 1) -> list[BrokerMessage]:
+        del queue_name, limit
+        if not self._messages:
+            return []
+        return [self._messages.pop(0)]
+
+    async def retry(self, queue_name: str, message: BrokerMessage, delay_sec: int) -> None:
+        self.retried.append((queue_name, message.receipt_handle, delay_sec))
+
+    async def ack(self, queue_name: str, receipt_handle: str) -> None:
+        self.acked.append((queue_name, receipt_handle))
+
+
+class TestInterruptedHandoffHandling:
+    @pytest.mark.asyncio
+    async def test_stage_context_carries_handoff_count_and_preserves_single_handoff(self) -> None:
+        from src.services.stage_delivery import execute_stage
+
+        executed: list[tuple[int, int]] = []
+        failed: list[tuple[int, str]] = []
+
+        async def handler(context: StageDispatchContext) -> StageHandlerResult:
+            async def run() -> StageHandlerResult:
+                executed.append((context.read_count, context.handoff_count))
+                return StageHandlerResult("SUCCEEDED")
+
+            async def fail(message, *, message_id: int, failure_code: str) -> bool:
+                del message
+                failed.append((message_id, failure_code))
+                return True
+
+            return await execute_stage(
+                context,
+                max_delivery_attempts=3,
+                max_interrupted_handoffs=2,
+                execute=run,
+                fail=fail,
+            )
+
+        broker = _SingleMessageBroker(
+            BrokerMessage(
+                receipt_handle="7",
+                payload={
+                    "message_type": "NORMALIZE_VIDEO",
+                    "payload_version": "v1",
+                    "trace_id": str(uuid4()),
+                    "attempt": 1,
+                    "pipeline_run_id": str(uuid4()),
+                    "video_id": str(uuid4()),
+                    "pipeline_version": "pipeline-v1",
+                    "issued_at": "2026-08-20T09:00:00Z",
+                },
+                enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC),
+                read_ct=1,
+                handoff_count=1,
+            )
+        )
+        consumer = PipelineWorkerConsumer({MessageType.NORMALIZE_VIDEO: handler})
+
+        assert await consumer.run_once(broker, "NORMALIZE_VIDEO") is True
+        assert executed == [(1, 1)]
+        assert failed == []
+        assert broker.acked == [("NORMALIZE_VIDEO", "7")]
+
+    @pytest.mark.asyncio
+    async def test_stage_exceeding_handoff_limit_fails_without_executing_and_acks(self) -> None:
+        from src.infra.ai.retry_policy import INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE
+        from src.services.stage_delivery import execute_stage
+
+        executed = 0
+        failed: list[tuple[int, str]] = []
+
+        async def handler(context: StageDispatchContext) -> StageHandlerResult:
+            async def run() -> StageHandlerResult:
+                nonlocal executed
+                executed += 1
+                return StageHandlerResult("SUCCEEDED")
+
+            async def fail(message, *, message_id: int, failure_code: str) -> bool:
+                del message
+                failed.append((message_id, failure_code))
+                return True
+
+            return await execute_stage(
+                context,
+                max_delivery_attempts=3,
+                max_interrupted_handoffs=2,
+                execute=run,
+                fail=fail,
+            )
+
+        broker = _SingleMessageBroker(
+            BrokerMessage(
+                receipt_handle="9",
+                payload={
+                    "message_type": "NORMALIZE_VIDEO",
+                    "payload_version": "v1",
+                    "trace_id": str(uuid4()),
+                    "attempt": 1,
+                    "pipeline_run_id": str(uuid4()),
+                    "video_id": str(uuid4()),
+                    "pipeline_version": "pipeline-v1",
+                    "issued_at": "2026-08-20T09:00:00Z",
+                },
+                enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC),
+                read_ct=1,
+                handoff_count=3,
+            )
+        )
+        consumer = PipelineWorkerConsumer({MessageType.NORMALIZE_VIDEO: handler})
+
+        assert await consumer.run_once(broker, "NORMALIZE_VIDEO") is True
+        assert executed == 0
+        assert failed == [(9, INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE)]
+        assert broker.acked == [("NORMALIZE_VIDEO", "9")]
+        assert broker.retried == []
+
+    @pytest.mark.asyncio
+    async def test_single_handoff_still_preserves_normal_business_retries(self) -> None:
+        from src.services.stage_delivery import execute_stage
+
+        failed: list[str] = []
+
+        async def handler(context: StageDispatchContext) -> StageHandlerResult:
+            async def run() -> StageHandlerResult:
+                raise RuntimeError("transient upstream error")
+
+            async def fail(message, *, message_id: int, failure_code: str) -> bool:
+                del message, message_id
+                failed.append(failure_code)
+                return True
+
+            return await execute_stage(
+                context,
+                max_delivery_attempts=3,
+                max_interrupted_handoffs=2,
+                execute=run,
+                fail=fail,
+            )
+
+        broker = _SingleMessageBroker(
+            BrokerMessage(
+                receipt_handle="12",
+                payload={
+                    "message_type": "NORMALIZE_VIDEO",
+                    "payload_version": "v1",
+                    "trace_id": str(uuid4()),
+                    "attempt": 1,
+                    "pipeline_run_id": str(uuid4()),
+                    "video_id": str(uuid4()),
+                    "pipeline_version": "pipeline-v1",
+                    "issued_at": "2026-08-20T09:00:00Z",
+                },
+                enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC),
+                read_ct=1,
+                handoff_count=1,
+            )
+        )
+        consumer = PipelineWorkerConsumer({MessageType.NORMALIZE_VIDEO: handler})
+
+        with pytest.raises(RuntimeError, match="transient upstream error"):
+            await consumer.run_once(broker, "NORMALIZE_VIDEO")
+        assert failed == []
+        assert broker.acked == []
+        assert broker.retried == [("NORMALIZE_VIDEO", "12", 1)]
+
+    @pytest.mark.asyncio
+    async def test_envelope_exceeding_handoff_limit_invokes_failure_hook_and_acks(self) -> None:
+        from src.infra.ai.retry_policy import INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE
+
+        called = 0
+        failures: list[tuple[MessageEnvelope, str]] = []
+
+        def handler(_envelope: MessageEnvelope) -> None:
+            nonlocal called
+            called += 1
+
+        def on_limit(envelope: MessageEnvelope, failure_code: str) -> None:
+            failures.append((envelope, failure_code))
+
+        broker = _SingleMessageBroker(
+            BrokerMessage(
+                receipt_handle="15",
+                payload={
+                    "message_type": "PREPROCESS_REQUEST",
+                    "payload_version": "v2",
+                    "trace_id": str(uuid4()),
+                    "attempt": 1,
+                    "video_ids": [str(uuid4())],
+                    "issued_at": "2026-08-20T09:00:00Z",
+                },
+                enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC),
+                read_ct=1,
+                handoff_count=3,
+            )
+        )
+        consumer = PipelineWorkerConsumer(
+            {MessageType.PREPROCESS_REQUEST: handler},
+            max_interrupted_handoffs=2,
+            envelope_failure_handler=on_limit,
+        )
+
+        assert await consumer.run_once(broker, "PREPROCESS_REQUEST") is True
+        assert called == 0
+        assert len(failures) == 1
+        assert failures[0][1] == INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE
+        assert broker.acked == [("PREPROCESS_REQUEST", "15")]

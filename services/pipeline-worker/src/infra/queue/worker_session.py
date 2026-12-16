@@ -97,12 +97,20 @@ class WorkerSession:
         )
         for row in interrupted:
             name = MessageType(row["queue_name"]).value
-            # The next ordinary claim increments read_ct. A crash is not a business retry.
+            # The next ordinary claim increments read_ct. A crash is not a business retry,
+            # but still counts toward per-message abnormal handoffs.
             await connection.execute(f"""
-                UPDATE pgmq.q_{name.lower()} q
-                SET vt = statement_timestamp(), read_ct = greatest(q.read_ct - 1, 0)
-                FROM pipeline_consumer_slot s
-                WHERE s.queue_name = $1 AND s.message_id = q.msg_id AND s.owner IS NOT NULL
+                WITH restored AS (
+                    UPDATE pgmq.q_{name.lower()} q
+                    SET vt = statement_timestamp(), read_ct = greatest(q.read_ct - 1, 0)
+                    FROM pipeline_consumer_slot s
+                    WHERE s.queue_name = $1 AND s.message_id = q.msg_id AND s.owner IS NOT NULL
+                    RETURNING q.msg_id
+                )
+                INSERT INTO pipeline_message_handoff (queue_name, message_id, handoff_count)
+                SELECT $1, msg_id, 1 FROM restored
+                ON CONFLICT (queue_name, message_id)
+                DO UPDATE SET handoff_count = pipeline_message_handoff.handoff_count + 1
             """, name)
         await connection.execute("DELETE FROM pipeline_consumer_slot")
         await connection.executemany("""
@@ -113,6 +121,47 @@ class WorkerSession:
             INSERT INTO pipeline_worker_policy(singleton, limits) VALUES (true, $1::jsonb)
             ON CONFLICT (singleton) DO UPDATE SET limits = excluded.limits
         """, policy)
+
+    async def release_owned(self) -> int:
+        """Release slots held by this session during graceful shutdown without counting a crash."""
+        if self.lost.is_set():
+            return 0
+        async with self.acquire() as connection:
+            async with connection.transaction():
+                queues = await connection.fetch(
+                    """
+                    SELECT DISTINCT queue_name
+                    FROM pipeline_consumer_slot
+                    WHERE owner = $1 AND message_id IS NOT NULL
+                    ORDER BY queue_name
+                    """,
+                    self.owner,
+                )
+                released_total = 0
+                for row in queues:
+                    name = MessageType(row["queue_name"]).value
+                    released_count = await connection.fetchval(
+                        f"""
+                        WITH released AS (
+                            UPDATE pipeline_consumer_slot
+                            SET owner = NULL, message_id = NULL
+                            WHERE queue_name = $1 AND owner = $2 AND message_id IS NOT NULL
+                            RETURNING message_id
+                        ), restored AS (
+                            UPDATE pgmq.q_{name.lower()} AS q
+                            SET vt = statement_timestamp(),
+                                read_ct = greatest(q.read_ct - 1, 0)
+                            FROM released r
+                            WHERE q.msg_id = r.message_id
+                            RETURNING q.msg_id
+                        )
+                        SELECT count(*) FROM restored
+                        """,
+                        name,
+                        self.owner,
+                    )
+                    released_total += int(released_count or 0)
+                return released_total
 
     @asynccontextmanager
     async def acquire(self) -> AsyncIterator[asyncpg.Connection]:

@@ -27,6 +27,7 @@ from src.infra.db.pipeline_work_repository import PipelineWorkRepository
 from src.infra.db.release_repository import EmbeddingTarget
 from src.infra.db.stage_publisher import StagePublisher, TransactionBoundPublisher
 from src.infra.storage.client import StorageClient
+from src.schemas.messages import AssembleChunksMessage
 from src.services.chunking_service import SentenceFragment
 from src.services.pipeline_errors import InvalidStageInput
 from src.services.transcript_assembly_service import (
@@ -164,6 +165,37 @@ class TranscriptAssemblyCoordinator:
                 decision = await self._fail_snapshot(snapshot, trace_id, stage_failure_code(error))
             return AssemblyAttempt(decision, (snapshot.next_part_index, snapshot.next_chunk_index))
         raise ValueError("Assembly max_attempts must be positive")
+
+    async def fail(
+        self,
+        message: AssembleChunksMessage,
+        *,
+        message_id: int,
+        failure_code: str,
+    ) -> bool:
+        del message_id
+        async with self._session_factory.begin() as session:
+            video = await session.get(VideoModel, message.video_id, with_for_update=True)
+            run = await session.get(PipelineRunModel, message.pipeline_run_id, with_for_update=True)
+            if (
+                video is None
+                or video.status == "DELETING"
+                or run is None
+                or run.video_id != message.video_id
+                or not run.is_active
+                or run.assembly_completed
+                or not run.normalization_completed
+            ):
+                return False
+            await PipelineWorkRepository.fail_run(
+                session,
+                video,
+                run,
+                stage="ASSEMBLE_CHUNKS",
+                failure_code=failure_code,
+                trace_id=message.trace_id,
+            )
+        return True
 
     async def _fail_snapshot(
         self, snapshot: AssemblySnapshot, trace_id: UUID, failure_code: str,

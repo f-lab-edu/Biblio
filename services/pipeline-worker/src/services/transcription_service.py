@@ -34,6 +34,7 @@ class TranscriptionService:
         storage: StorageClient,
         stt: GoogleSTTAdapter,
         max_delivery_attempts: int,
+        max_interrupted_handoffs: int | None = None,
         part_duration_ms: int | None = None,
         overlap_ms: int = 0,
     ) -> None:
@@ -41,6 +42,7 @@ class TranscriptionService:
         self._storage = storage
         self._stt = stt
         self._max_delivery_attempts = max_delivery_attempts
+        self._max_interrupted_handoffs = max_interrupted_handoffs
         self._part_duration_ms = part_duration_ms
         self._overlap_ms = overlap_ms
 
@@ -51,6 +53,7 @@ class TranscriptionService:
         return await execute_stage(
             context,
             max_delivery_attempts=self._max_delivery_attempts,
+            max_interrupted_handoffs=self._max_interrupted_handoffs,
             execute=lambda: self._execute(context, message),
             fail=self._repository.fail,
         )

@@ -9,6 +9,7 @@ class BrokerMessage:
     payload: dict
     enqueued_at: datetime
     read_ct: int
+    handoff_count: int = 0
 
 
 class BrokerClient(Protocol):

@@ -8,7 +8,11 @@ from typing import Any, Literal, Protocol
 
 from loguru import logger
 
-from src.infra.ai.retry_policy import delivery_delay_seconds, stage_failure_code
+from src.infra.ai.retry_policy import (
+    INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE,
+    delivery_delay_seconds,
+    stage_failure_code,
+)
 from src.infra.queue.broker import BrokerClient, BrokerMessage
 from src.schemas.messages import (
     MessageEnvelope,
@@ -34,6 +38,7 @@ class StageDispatchContext:
     queue_name: str
     started_at: datetime
     queue_wait_ms: float
+    handoff_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +53,10 @@ HandlerInput = MessageEnvelope | StageDispatchContext
 MessageHandler = Callable[
     [HandlerInput],
     Awaitable[StageHandlerResult | None] | StageHandlerResult | None,
+]
+EnvelopeFailureHandler = Callable[
+    [MessageEnvelope, str],
+    Awaitable[None] | None,
 ]
 
 
@@ -84,9 +93,13 @@ class PipelineWorkerConsumer:
         handlers: dict[MessageType, MessageHandler],
         *,
         stage_message_claimer: StageMessageClaimer | None = None,
+        max_interrupted_handoffs: int | None = None,
+        envelope_failure_handler: EnvelopeFailureHandler | None = None,
     ) -> None:
         self._handlers = handlers.copy()
         self._stage_message_claimer = stage_message_claimer
+        self._max_interrupted_handoffs = max_interrupted_handoffs
+        self._envelope_failure_handler = envelope_failure_handler
 
     async def consume(
         self,
@@ -169,6 +182,7 @@ class PipelineWorkerConsumer:
                 queue_name=queue_name,
                 started_at=started_at,
                 queue_wait_ms=queue_wait_ms,
+                handoff_count=message.handoff_count,
             )
             claim = await self._claim_stage_message(context)
             if claim.should_execute:
@@ -177,8 +191,36 @@ class PipelineWorkerConsumer:
                     context,
                     state_changed_at=getattr(claim, "state_changed_at", None),
                 )
+        elif (
+            self._max_interrupted_handoffs is not None
+            and message.handoff_count > self._max_interrupted_handoffs
+        ):
+            await self._fail_interrupted_envelope(queue_name, queue_message, message)
         else:
             await self._dispatch(queue_message, queue_message)
+
+    async def _fail_interrupted_envelope(
+        self,
+        queue_name: str,
+        envelope: MessageEnvelope,
+        message: BrokerMessage,
+    ) -> None:
+        logger.bind(
+            trace_id=str(envelope.trace_id),
+            video_id=self._target_label(envelope),
+            queue_name=queue_name,
+            message_id=message.receipt_handle,
+            read_ct=message.read_ct,
+            handoff_count=message.handoff_count,
+            failure_code=INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE,
+        ).error("quarantining message after exceeding interrupted handoff limit")
+        if self._envelope_failure_handler is not None:
+            result = self._envelope_failure_handler(
+                envelope,
+                INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE,
+            )
+            if inspect.isawaitable(result):
+                await result
 
     async def _dispatch_stage_message(
         self,
@@ -342,15 +384,17 @@ class PipelineWorkerConsumer:
             video_id=self._target_label(envelope),
             attempt=envelope.attempt,
             read_ct=message.read_ct,
+            handoff_count=message.handoff_count,
             queue_wait_ms=queue_wait_ms,
             issued_at=envelope.issued_at.astimezone(UTC).isoformat(),
             enqueued_at=message.enqueued_at.astimezone(UTC).isoformat(),
             started_at=started_at.astimezone(UTC).isoformat(),
         ).info(
-            "queue.message.started queue_wait_ms={} attempt={} read_ct={}",
+            "queue.message.started queue_wait_ms={} attempt={} read_ct={} handoff_count={}",
             queue_wait_ms,
             envelope.attempt,
             message.read_ct,
+            message.handoff_count,
         )
 
     @staticmethod

@@ -376,6 +376,17 @@ class PipelineConsumerSlotModel(Base):
     message_id: Mapped[int | None] = mapped_column(BigInteger())
 
 
+class PipelineMessageHandoffModel(Base):
+    __tablename__ = "pipeline_message_handoff"
+    __table_args__ = (
+        CheckConstraint("handoff_count > 0", name="ck_pipeline_message_handoff_count"),
+    )
+
+    queue_name: Mapped[str] = mapped_column(Text(), primary_key=True)
+    message_id: Mapped[int] = mapped_column(BigInteger(), primary_key=True)
+    handoff_count: Mapped[int] = mapped_column(Integer(), nullable=False)
+
+
 class AssetModel(Base):
     __tablename__ = "asset"
     __table_args__ = (Index("idx_asset_video", "video_id"),)

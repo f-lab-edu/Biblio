@@ -1,3 +1,5 @@
+import asyncio
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock
@@ -6,32 +8,71 @@ import asyncpg
 import pytest
 
 from src.infra.queue.inmemory_broker import InMemoryBrokerClient
-from src.infra.queue.pgmq_client import PGMQBrokerClient
+from src.infra.queue.pgmq_client import PGMQBrokerClient, _ACK, _claim_sql
 from src.infra.queue.worker_session import WorkerCapacityError, WorkerSession
 
 
 class _FakeConnection:
-    def __init__(self, rows: list[dict[str, Any]] | None = None) -> None:
+    def __init__(
+        self,
+        rows: list[dict[str, Any] | Exception] | None = None,
+        *,
+        ack_results: list[Any] | None = None,
+    ) -> None:
         self.fetched: list[tuple[str, tuple[Any, ...]]] = []
-        self._rows = rows or []
+        self.fetchvals: list[tuple[str, tuple[Any, ...]]] = []
+        self.fetches: list[tuple[str, tuple[Any, ...]]] = []
+        self._rows = list(rows or [])
+        self._ack_results = list(ack_results) if ack_results is not None else []
+        self._termination_listeners: list[Any] = []
+
+    def add_termination_listener(self, callback: Any) -> None:
+        self._termination_listeners.append(callback)
+
+    @asynccontextmanager
+    async def transaction(self):
+        yield
 
     async def fetchrow(self, query: str, *args: Any) -> dict[str, Any] | None:
         self.fetched.append((query, args))
-        return self._rows[0] if self._rows else None
+        if not self._rows:
+            return None
+        item = self._rows.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    async def fetchval(self, query: str, *args: Any) -> Any:
+        self.fetchvals.append((query, args))
+        if self._ack_results:
+            result = self._ack_results.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        return True
+
+    async def fetch(self, query: str, *args: Any) -> list[dict[str, Any]]:
+        self.fetches.append((query, args))
+        return [{"queue_name": "NORMALIZE_VIDEO"}]
 
 
 class _FakePool:
     def __init__(self, connection: _FakeConnection) -> None:
         self._connection = connection
         self.owner = 17
+        self.lost = asyncio.Event()
 
     def acquire(self) -> "_FakePool":
         return self
 
     async def __aenter__(self) -> _FakeConnection:
+        if self.lost.is_set():
+            raise ConnectionError("Pipeline worker session lost")
         return self._connection
 
-    async def __aexit__(self, *exc_info: Any) -> None:
+    async def __aexit__(self, exc_type: Any, _exc: Any, _tb: Any) -> None:
+        if exc_type is not None:
+            self.lost.set()
         return None
 
 
@@ -45,6 +86,7 @@ async def test_inmemory_broker_round_trip() -> None:
     assert len(messages) == 1
     assert messages[0].enqueued_at.tzinfo is UTC
     assert messages[0].read_ct == 1
+    assert messages[0].handoff_count == 0
     await broker.ack("PREPROCESS_REQUEST", messages[0].receipt_handle)
     assert broker.acked_receipts == [f"PREPROCESS_REQUEST:{messages[0].receipt_handle}"]
 
@@ -69,6 +111,7 @@ async def test_pgmq_consume_preserves_queue_metadata() -> None:
                 "enqueued_at": enqueued_at,
                 "visible_at": enqueued_at,
                 "read_ct": 3,
+                "handoff_count": 2,
             }
         ]
     )
@@ -80,6 +123,168 @@ async def test_pgmq_consume_preserves_queue_metadata() -> None:
     assert messages[0].receipt_handle == "42"
     assert messages[0].enqueued_at == enqueued_at
     assert messages[0].read_ct == 3
+    assert messages[0].handoff_count == 2
+
+
+class TestPGMQPayloadIsolation:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "bad_payload",
+        [
+            '"scalar"',
+            "[1, 2, 3]",
+            '[["k", "v"]]',
+            "123",
+            "true",
+            "null",
+            "{invalid json",
+            None,
+            123,
+            [1, 2],
+            [["k", "v"]],
+        ],
+    )
+    async def test_non_object_jsonb_is_quarantined_and_valid_message_continues(
+        self,
+        bad_payload: Any,
+    ) -> None:
+        enqueued_at = datetime(2026, 8, 13, 12, 0, tzinfo=UTC)
+        connection = _FakeConnection(
+            [
+                {
+                    "msg_id": 10,
+                    "message": bad_payload,
+                    "enqueued_at": enqueued_at,
+                    "visible_at": enqueued_at,
+                    "read_ct": 1,
+                    "handoff_count": 0,
+                },
+                {
+                    "msg_id": 11,
+                    "message": {"message_type": "NORMALIZE_VIDEO"},
+                    "enqueued_at": enqueued_at,
+                    "visible_at": enqueued_at,
+                    "read_ct": 1,
+                    "handoff_count": 0,
+                },
+            ]
+        )
+        session = WorkerSession(connection, owner=17)
+        broker = PGMQBrokerClient(session)
+
+        messages = await broker.consume("NORMALIZE_VIDEO")
+
+        assert not session.lost.is_set()
+        assert len(messages) == 1
+        assert messages[0].receipt_handle == "11"
+        assert messages[0].payload == {"message_type": "NORMALIZE_VIDEO"}
+        assert len(connection.fetchvals) == 1
+        ack_query, ack_args = connection.fetchvals[0]
+        assert ack_query == _ACK
+        assert ack_args == ("NORMALIZE_VIDEO", 17, 10)
+
+    @pytest.mark.asyncio
+    async def test_only_malformed_payload_returns_empty_without_losing_session(self) -> None:
+        enqueued_at = datetime(2026, 8, 13, 12, 0, tzinfo=UTC)
+        connection = _FakeConnection(
+            [
+                {
+                    "msg_id": 10,
+                    "message": "[1, 2]",
+                    "enqueued_at": enqueued_at,
+                    "visible_at": enqueued_at,
+                    "read_ct": 1,
+                    "handoff_count": 0,
+                }
+            ]
+        )
+        session = WorkerSession(connection, owner=17)
+        broker = PGMQBrokerClient(session)
+
+        assert await broker.consume("NORMALIZE_VIDEO") == []
+        assert not session.lost.is_set()
+        assert connection.fetchvals[0][1] == ("NORMALIZE_VIDEO", 17, 10)
+
+    @pytest.mark.asyncio
+    async def test_db_error_during_claim_still_marks_session_lost(self) -> None:
+        connection = _FakeConnection([asyncpg.PostgresConnectionError("connection dropped")])
+        session = WorkerSession(connection, owner=17)
+        broker = PGMQBrokerClient(session)
+
+        with pytest.raises(asyncpg.PostgresConnectionError, match="connection dropped"):
+            await broker.consume("NORMALIZE_VIDEO")
+        assert session.lost.is_set()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("ack_result", "expected_error"),
+        [
+            (None, RuntimeError),
+            (asyncpg.PostgresConnectionError("ack failed"), asyncpg.PostgresConnectionError),
+        ],
+    )
+    async def test_ownership_loss_or_db_error_during_quarantine_ack_marks_session_lost(
+        self,
+        ack_result: Any,
+        expected_error: type[Exception],
+    ) -> None:
+        enqueued_at = datetime(2026, 8, 13, 12, 0, tzinfo=UTC)
+        connection = _FakeConnection(
+            [
+                {
+                    "msg_id": 10,
+                    "message": "123",
+                    "enqueued_at": enqueued_at,
+                    "visible_at": enqueued_at,
+                    "read_ct": 1,
+                    "handoff_count": 0,
+                }
+            ],
+            ack_results=[ack_result],
+        )
+        session = WorkerSession(connection, owner=17)
+        broker = PGMQBrokerClient(session)
+
+        with pytest.raises(expected_error):
+            await broker.consume("NORMALIZE_VIDEO")
+        assert session.lost.is_set()
+
+
+class TestPGMQHandoffTracking:
+    def test_claim_and_ack_sql_scope_handoff_count_to_receipt_and_ownership(self) -> None:
+        claim_sql = _claim_sql("NORMALIZE_VIDEO")
+        assert "read_ct = q.read_ct + (c.interrupted IS NULL)::int" in claim_sql
+        assert "INSERT INTO pipeline_message_handoff" in claim_sql
+        assert "WHERE d.interrupted IS NOT NULL" in claim_sql
+        assert "DELETE FROM pipeline_message_handoff" in _ACK
+        assert "EXISTS (SELECT FROM released)" in _ACK
+
+    @pytest.mark.asyncio
+    async def test_worker_session_release_owned_restores_slots_without_touching_handoffs(
+        self,
+    ) -> None:
+        connection = _FakeConnection(ack_results=[2])
+        session = WorkerSession(connection, owner=17)
+
+        released = await session.release_owned()
+
+        assert released == 2
+        assert not session.lost.is_set()
+        assert len(connection.fetchvals) == 1
+        release_query, release_args = connection.fetchvals[0]
+        assert "pipeline_message_handoff" not in release_query
+        assert "read_ct = greatest(q.read_ct - 1, 0)" in release_query
+        assert release_args == ("NORMALIZE_VIDEO", 17)
+
+    @pytest.mark.asyncio
+    async def test_worker_session_release_owned_is_noop_when_session_is_lost(self) -> None:
+        connection = _FakeConnection()
+        session = WorkerSession(connection, owner=17)
+        session.lost.set()
+
+        assert await session.release_owned() == 0
+        assert connection.fetches == []
+        assert connection.fetchvals == []
 
 
 @pytest.mark.asyncio

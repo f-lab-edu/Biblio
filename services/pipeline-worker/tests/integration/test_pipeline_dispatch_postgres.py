@@ -2,6 +2,7 @@
 import asyncio
 import os
 from contextlib import AsyncExitStack
+from dataclasses import replace
 from uuid import uuid4
 
 import asyncpg
@@ -12,11 +13,17 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.bootstrap import build_worker_engine
+from src.infra.ai.retry_policy import INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE
 from src.infra.db.models import Base, PipelineRunModel, VideoModel
+from src.infra.db.normalization_repository import NormalizationRepository
 from src.infra.db.pipeline_work_repository import PipelineWorkRepository
+from src.infra.db.stage_message_guard import SqlAlchemyStageMessageClaimer
+from src.infra.queue.consumer import PipelineWorkerConsumer, StageHandlerResult
 from src.infra.queue.pgmq_client import PGMQBrokerClient
 from src.infra.queue.transactional_pgmq import TransactionalPGMQPublisher
 from src.infra.queue.worker_session import WorkerCapacityError, WorkerSession
+from src.schemas.messages import MessageType
+from src.services.stage_delivery import execute_stage
 
 POSTGRES_URL = os.getenv("PIPELINE_TEST_POSTGRES_URL")
 pytestmark = pytest.mark.skipif(not POSTGRES_URL, reason="PIPELINE_TEST_POSTGRES_URL is required")
@@ -32,6 +39,7 @@ async def postgres():
     db = await asyncpg.connect(dsn)
     if await db.fetchval("""SELECT to_regclass('video') IS NOT NULL
             OR to_regclass('pipeline_consumer_slot') IS NOT NULL
+            OR to_regclass('pipeline_message_handoff') IS NOT NULL
             OR to_regclass('pgmq.q_normalize_video') IS NOT NULL"""):
         await db.close()
         pytest.fail("Test database must be empty")
@@ -118,9 +126,10 @@ async def test_slot_limit_and_immediate_reclaim_preserve_receipt_and_attempt(pos
     await owners[victim][0].close()
     async with asyncio.timeout(2):
         [handoff] = await waiting.consume(QUEUE)
-    assert handoff == original
+    assert handoff == replace(original, handoff_count=1)
     await waiting.ack(QUEUE, handoff.receipt_handle)
     assert await db.fetchval("SELECT count(*) FROM pgmq.a_normalize_video") == 1
+    assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0
 
 
 async def test_owner_backend_loss_recovers_each_inflight_slot_once(postgres):
@@ -137,13 +146,14 @@ async def test_owner_backend_loss_recovers_each_inflight_slot_once(postgres):
     await asyncio.wait_for(owner.lost.wait(), 2)
     with pytest.raises(ConnectionError, match="session lost"):
         await victim.ack(QUEUE, held[0].receipt_handle)
+    expected_recovered = {replace(message, handoff_count=1) for message in held}
     recovered = {}
     async with asyncio.timeout(3):
         while len(recovered) < len(held):
             results = await asyncio.gather(first.consume(QUEUE), second.consume(QUEUE))
             for client, deliveries in zip((first, second), results, strict=True):
                 for message in deliveries:
-                    assert message in held and message.receipt_handle not in recovered
+                    assert message in expected_recovered and message.receipt_handle not in recovered
                     recovered[message.receipt_handle] = client
     assert not await second.consume(QUEUE)
     for receipt, client in recovered.items():
@@ -292,7 +302,7 @@ async def test_locked_interrupted_delivery_does_not_block_other_slots(postgres):
             await survivor.ack(QUEUE, other.receipt_handle)
             assert not await survivor.consume(QUEUE)
         [recovered] = await survivor.consume(QUEUE)
-        assert recovered == interrupted
+        assert recovered == replace(interrupted, handoff_count=1)
         await survivor.ack(QUEUE, recovered.receipt_handle)
     assert await db.fetchval("SELECT count(*) FROM pgmq.a_normalize_video") == 2
 
@@ -369,7 +379,7 @@ async def test_reconfigure_after_crash_restores_invisible_message(postgres):
     await session.close()
     _, replacement = await worker(limit=1)
     [next_delivery] = await replacement.consume(QUEUE)
-    assert next_delivery == first
+    assert next_delivery == replace(first, handoff_count=1)
     await replacement.ack(QUEUE, next_delivery.receipt_handle)
 
 
@@ -396,7 +406,7 @@ async def test_resize_after_fleet_loss_recovers_all_slots_without_spending_retri
         while expected:
             [delivery] = await replacement.consume(QUEUE)
             original = expected.pop(delivery.receipt_handle)
-            assert delivery == original
+            assert delivery == replace(original, handoff_count=1)
             assert not await replacement.consume(QUEUE)
             await replacement.ack(QUEUE, delivery.receipt_handle)
     assert not await replacement.consume(QUEUE)
@@ -475,3 +485,186 @@ async def test_worker_replaces_a_closed_pooled_connection(postgres):
             assert await connection.scalar(text("SELECT pg_backend_pid()")) != pid
     finally:
         await engine.dispose()
+
+
+async def test_repeated_owner_loss_fails_stage_releases_slot_and_unblocks_next_video(postgres):
+    db, factory, worker = postgres
+    bad_video_id, good_video_id = await seed(factory, 2)
+    repo = PipelineWorkRepository(factory)
+    bad_run = await repo.start_pipeline_run(bad_video_id, "v1", trace_id=uuid4())
+    good_run = await repo.start_pipeline_run(good_video_id, "v1", trace_id=uuid4())
+    assert bad_run is not None and good_run is not None
+    claimer = SqlAlchemyStageMessageClaimer(factory)
+    norm_repo = NormalizationRepository(session_factory=factory, publisher=TransactionalPGMQPublisher())
+
+    async def terminate_owner(owner: WorkerSession) -> None:
+        async with owner.acquire() as connection:
+            pid = connection.get_server_pid()
+        assert await db.fetchval("SELECT pg_terminate_backend($1)", pid)
+        await asyncio.wait_for(owner.lost.wait(), 2)
+
+    for expected_handoff in range(3):
+        owner, client = await worker(limit=1)
+        [delivery] = await client.consume(QUEUE)
+        assert delivery.receipt_handle == str(bad_run.normalization_message_id)
+        assert delivery.read_ct == 1
+        assert delivery.handoff_count == expected_handoff
+        if expected_handoff == 0:
+            from src.schemas.messages import parse_queue_message
+
+            claim = await claimer.claim_for_execution(
+                parse_queue_message(delivery.payload),
+                int(delivery.receipt_handle),
+            )
+            assert claim.should_execute is True
+        await terminate_owner(owner)
+
+    executed_contexts = []
+    _, survivor = await worker(limit=1)
+
+    async def normalize_handler(context):
+        async def run():
+            executed_contexts.append((context.message.video_id, context.read_count, context.handoff_count))
+            return StageHandlerResult("SUCCEEDED")
+
+        return await execute_stage(
+            context,
+            max_delivery_attempts=3,
+            max_interrupted_handoffs=2,
+            execute=run,
+            fail=norm_repo.fail,
+        )
+
+    consumer = PipelineWorkerConsumer(
+        {MessageType.NORMALIZE_VIDEO: normalize_handler},
+        stage_message_claimer=claimer,
+    )
+
+    assert await consumer.run_once(survivor, QUEUE) is True
+    assert executed_contexts == []
+    async with factory() as session:
+        bad_video = await session.get(VideoModel, bad_video_id)
+        bad_run_row = await session.get(PipelineRunModel, bad_run.id)
+    assert bad_video is not None and bad_run_row is not None
+    assert bad_video.status == "FAILED"
+    assert bad_video.failed_stage == QUEUE
+    assert bad_video.failure_code == INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE
+    assert bad_run_row.status == "FAILED"
+    assert bad_run_row.is_active is False
+    assert bad_run_row.normalization_status == "FAILED"
+    assert await db.fetchval("SELECT count(*) FROM pipeline_consumer_slot WHERE owner IS NOT NULL") == 0
+    assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0
+
+
+    assert await consumer.run_once(survivor, QUEUE) is True
+    assert executed_contexts == [(good_video_id, 1, 0)]
+    assert not await survivor.consume(QUEUE)
+    assert await db.fetchval("SELECT count(*) FROM pgmq.q_normalize_video") == 0
+    assert await db.fetchval("SELECT count(*) FROM pgmq.a_normalize_video") == 2
+    assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0
+
+
+async def test_graceful_release_preserves_read_ct_without_counting_abnormal_handoff(postgres):
+    db, _, worker = postgres
+    owner1, client1 = await worker(limit=1)
+    await client1.enqueue(QUEUE, {"part": "graceful"})
+    [first] = await client1.consume(QUEUE)
+    assert first.read_ct == 1 and first.handoff_count == 0
+    assert await owner1.release_owned() == 1
+    await owner1.close()
+
+    owner2, client2 = await worker(limit=1)
+    [second] = await client2.consume(QUEUE)
+    assert second == first
+    assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0
+
+    async with owner2.acquire() as connection:
+        pid = connection.get_server_pid()
+    assert await db.fetchval("SELECT pg_terminate_backend($1)", pid)
+    await asyncio.wait_for(owner2.lost.wait(), 2)
+
+    _, client3 = await worker(limit=1)
+    [after_crash] = await client3.consume(QUEUE)
+    assert after_crash == replace(first, handoff_count=1)
+    await client3.ack(QUEUE, after_crash.receipt_handle)
+    assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0
+
+
+async def test_concurrent_reclaim_of_interrupted_delivery_increments_handoff_once(postgres):
+    db, _, worker = postgres
+    victim_owner, victim = await worker(limit=1, budget=12)
+    peers = [await worker(limit=1, budget=12) for _ in range(4)]
+    await victim.enqueue(QUEUE, {"race": True})
+    [original] = await victim.consume(QUEUE)
+    await victim_owner.close()
+
+    results = await asyncio.gather(*(client.consume(QUEUE) for _, client in peers))
+    winners = [(client, msgs[0]) for (_, client), msgs in zip(peers, results, strict=True) if msgs]
+    assert len(winners) == 1
+    winner_client, handoff = winners[0]
+    assert handoff == replace(original, handoff_count=1)
+    assert await db.fetchval(
+        "SELECT handoff_count FROM pipeline_message_handoff WHERE queue_name = $1 AND message_id = $2",
+        QUEUE,
+        int(original.receipt_handle),
+    ) == 1
+    await winner_client.ack(QUEUE, handoff.receipt_handle)
+    assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0
+
+
+async def test_retry_preserves_handoff_count_without_propagating_to_other_receipts(postgres):
+    db, _, worker = postgres
+    victim_owner, victim = await worker(limit=1)
+    _, survivor = await worker(limit=1)
+    await victim.enqueue(QUEUE, {"part": 1})
+    await victim.enqueue(QUEUE, {"part": 2})
+    [first] = await victim.consume(QUEUE)
+    await victim_owner.close()
+
+    [reclaimed] = await survivor.consume(QUEUE)
+    assert reclaimed == replace(first, handoff_count=1)
+    await survivor.retry(QUEUE, reclaimed, 0)
+    await db.execute(
+        "UPDATE pgmq.q_normalize_video SET vt = now() - interval '1 minute' WHERE msg_id != $1",
+        int(first.receipt_handle),
+    )
+
+    [second] = await survivor.consume(QUEUE)
+    assert second.receipt_handle != first.receipt_handle
+    assert second.read_ct == 1
+    assert second.handoff_count == 0
+    await survivor.ack(QUEUE, second.receipt_handle)
+
+    [retried] = await survivor.consume(QUEUE)
+    assert retried.receipt_handle == first.receipt_handle
+    assert retried.read_ct == 2
+    assert retried.handoff_count == 1
+    await survivor.ack(QUEUE, retried.receipt_handle)
+    assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0
+
+
+async def test_non_object_jsonb_is_quarantined_while_valid_messages_continue_on_same_session(postgres):
+    db, _, worker = postgres
+    owner, client = await worker(limit=1)
+    await db.execute("SELECT pgmq.send($1, '\"scalar\"'::jsonb)", QUEUE)
+    await db.execute("SELECT pgmq.send($1, '[1, 2]'::jsonb)", QUEUE)
+    await db.execute("SELECT pgmq.send($1, '[[\"k\", 1]]'::jsonb)", QUEUE)
+    await client.enqueue(QUEUE, {"ok": 1})
+    await db.execute("SELECT pgmq.send($1, '123'::jsonb)", QUEUE)
+    await db.execute("SELECT pgmq.send($1, 'null'::jsonb)", QUEUE)
+    await client.enqueue(QUEUE, {"ok": 2})
+
+    received = []
+    for _ in range(2):
+        [valid] = await client.consume(QUEUE)
+        assert not owner.lost.is_set()
+        received.append(valid.payload)
+        await client.ack(QUEUE, valid.receipt_handle)
+
+    assert sorted(received, key=lambda item: item["ok"]) == [{"ok": 1}, {"ok": 2}]
+    assert not await client.consume(QUEUE)
+    assert not owner.lost.is_set()
+    assert await db.fetchval("SELECT count(*) FROM pgmq.q_normalize_video") == 0
+    assert await db.fetchval("SELECT count(*) FROM pgmq.a_normalize_video") == 7
+    assert await db.fetchval("SELECT count(*) FROM pipeline_consumer_slot WHERE owner IS NOT NULL") == 0
+    assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0

@@ -77,12 +77,14 @@ class EnrichmentService:
         vision: VisionAdapter,
         vision_max_retries: int,
         max_delivery_attempts: int,
+        max_interrupted_handoffs: int | None = None,
     ) -> None:
         self._repository = repository
         self._storage = storage
         self._vision = vision
         self._vision_max_retries = vision_max_retries
         self._max_delivery_attempts = max_delivery_attempts
+        self._max_interrupted_handoffs = max_interrupted_handoffs
 
     async def execute(self, context: StageDispatchContext) -> StageHandlerResult:
         message = context.message
@@ -91,6 +93,7 @@ class EnrichmentService:
         return await execute_stage(
             context,
             max_delivery_attempts=self._max_delivery_attempts,
+            max_interrupted_handoffs=self._max_interrupted_handoffs,
             execute=lambda: self._execute(context, message),
             fail=self._repository.fail,
         )

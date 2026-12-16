@@ -137,6 +137,8 @@ class WorkerHandlers:
         return PipelineWorkerConsumer(
             {MessageType(name): factories[MessageType(name)]() for name, _ in specs},
             stage_message_claimer=SqlAlchemyStageMessageClaimer(self.sessions),
+            max_interrupted_handoffs=self.settings.stage_max_interrupted_handoffs,
+            envelope_failure_handler=self._fail_interrupted_envelope,
         )
 
     @cached_property
@@ -165,6 +167,25 @@ class WorkerHandlers:
             storage_client=self.storage,
             pipeline_work_repository=self.work,
         )
+
+    async def _fail_interrupted_envelope(
+        self,
+        envelope: MessageEnvelope,
+        failure_code: str,
+    ) -> None:
+        if not envelope.is_preprocess or not envelope.video_ids:
+            return
+        for video_id in envelope.video_ids:
+            video = await self.videos.get_video(video_id)
+            if video is None or video.status not in {"PENDING", "UPLOADED"}:
+                continue
+            await self.videos.set_failed(
+                video_id,
+                failed_stage="DOWNLOAD",
+                failure_code=failure_code,
+                failure_trace_id=envelope.trace_id,
+                expected_status=video.status,
+            )
 
     def _delete(self) -> MessageHandler:
         return lambda envelope: self.delete_video.execute(
@@ -226,6 +247,7 @@ class WorkerHandlers:
             return await execute_stage(
                 context,
                 max_delivery_attempts=self.settings.stage_max_delivery_attempts,
+                max_interrupted_handoffs=self.settings.stage_max_interrupted_handoffs,
                 execute=lambda: normalization_service.execute(message),
                 fail=normalization_repository.fail,
             )
@@ -254,6 +276,7 @@ class WorkerHandlers:
             storage=self.storage,
             stt=stt_adapter,
             max_delivery_attempts=self.settings.stage_max_delivery_attempts,
+            max_interrupted_handoffs=self.settings.stage_max_interrupted_handoffs,
             part_duration_ms=self.settings.audio_part_duration_sec * 1000,
             overlap_ms=self.settings.audio_part_overlap_sec * 1000,
         )
@@ -281,12 +304,26 @@ class WorkerHandlers:
             message = context.message
             if not isinstance(message, AssembleChunksMessage):
                 raise TypeError("ASSEMBLE_CHUNKS handler received a different message type")
-            decision = await assembly_boundary.advance(
-                pipeline_run_id=message.pipeline_run_id, trace_id=message.trace_id,
+
+            async def run_assembly() -> StageHandlerResult:
+                decision = await assembly_boundary.advance(
+                    pipeline_run_id=message.pipeline_run_id,
+                    trace_id=message.trace_id,
+                )
+                if decision.reason == "failed":
+                    return StageHandlerResult("FAILED", reason=decision.reason)
+                return StageHandlerResult(
+                    "SUCCEEDED" if decision.advanced else "SKIPPED",
+                    reason=decision.reason,
+                )
+
+            return await execute_stage(
+                context,
+                max_delivery_attempts=self.settings.stage_max_delivery_attempts,
+                max_interrupted_handoffs=self.settings.stage_max_interrupted_handoffs,
+                execute=run_assembly,
+                fail=assembly_boundary.fail,
             )
-            if decision.reason == "failed":
-                return StageHandlerResult("FAILED", reason=decision.reason)
-            return StageHandlerResult("SUCCEEDED" if decision.advanced else "SKIPPED", reason=decision.reason)
 
         return assemble_chunks
 
@@ -310,6 +347,7 @@ class WorkerHandlers:
             vision=vision_adapter,
             vision_max_retries=self.settings.max_retries,
             max_delivery_attempts=self.settings.stage_max_delivery_attempts,
+            max_interrupted_handoffs=self.settings.stage_max_interrupted_handoffs,
         )
         return enrichment_service.execute
 
@@ -326,6 +364,7 @@ class WorkerHandlers:
             repository=embedding_repository,
             embedding=embedding_client,
             max_delivery_attempts=self.settings.stage_max_delivery_attempts,
+            max_interrupted_handoffs=self.settings.stage_max_interrupted_handoffs,
         )
         return embedding_service.execute
 
@@ -396,16 +435,40 @@ def _start_consumers(
     ]
 
 
-def _install_shutdown_signals(stop_event: asyncio.Event) -> list[signal.Signals]:
+def _install_shutdown_signals(
+    stop_event: asyncio.Event,
+    graceful_shutdown: asyncio.Event | None = None,
+) -> list[signal.Signals]:
     installed = []
     loop = asyncio.get_running_loop()
+
+    def trigger_shutdown() -> None:
+        if graceful_shutdown is not None:
+            graceful_shutdown.set()
+        stop_event.set()
+
     for shutdown_signal in (signal.SIGTERM, signal.SIGINT):
         try:
-            loop.add_signal_handler(shutdown_signal, stop_event.set)
+            loop.add_signal_handler(shutdown_signal, trigger_shutdown)
             installed.append(shutdown_signal)
         except (NotImplementedError, RuntimeError):
             continue
     return installed
+
+
+async def _release_owned_on_graceful_shutdown(
+    pgmq_pool: WorkerSession | None,
+    graceful_shutdown: asyncio.Event,
+    log: Any,
+) -> None:
+    if not graceful_shutdown.is_set() or pgmq_pool is None or pgmq_pool.lost.is_set():
+        return
+    try:
+        released = await pgmq_pool.release_owned()
+        if released:
+            log.info("released {} in-flight deliveries during graceful shutdown", released)
+    except Exception:
+        log.exception("failed to release owned deliveries during graceful shutdown")
 
 
 async def _serve(
@@ -423,7 +486,8 @@ async def _serve(
         process_interval_seconds=settings.worker_process_sample_interval_sec,
     )
     stop_event = asyncio.Event()
-    installed_signals = _install_shutdown_signals(stop_event)
+    graceful_shutdown = asyncio.Event()
+    installed_signals = _install_shutdown_signals(stop_event, graceful_shutdown)
     consumer_tasks = _start_consumers(consumer, broker, consumer_specs, settings.poll_interval_sec, stop_event)
     background_tasks = [
         asyncio.create_task(coroutine) for coroutine in sampler_coroutines
@@ -434,6 +498,7 @@ async def _serve(
             stop_event.set()
 
         background_tasks.append(asyncio.create_task(stop_on_disconnect()))
+    abnormal_exit = False
     try:
         stopped = asyncio.create_task(stop_event.wait())
         background_tasks.append(stopped)
@@ -442,6 +507,9 @@ async def _serve(
             task.result()
         if pgmq_pool is not None and pgmq_pool.lost.is_set():
             raise ConnectionError("Pipeline worker session lost")
+    except BaseException:
+        abnormal_exit = True
+        raise
     finally:
         stop_event.set()
         for task in consumer_tasks:
@@ -450,6 +518,8 @@ async def _serve(
         for task in background_tasks:
             task.cancel()
         await asyncio.gather(*background_tasks, return_exceptions=True)
+        if not abnormal_exit:
+            await _release_owned_on_graceful_shutdown(pgmq_pool, graceful_shutdown, log)
         for shutdown_signal in installed_signals:
             asyncio.get_running_loop().remove_signal_handler(shutdown_signal)
         log.info("pipeline worker shutdown complete")

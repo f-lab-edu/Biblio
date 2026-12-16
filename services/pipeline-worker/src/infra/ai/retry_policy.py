@@ -10,6 +10,8 @@ JitterCallable = Callable[[], float]
 _JITTER_RATIO = 0.25
 _MAX_BACKOFF_EXPONENT = 5
 _TRANSIENT_CLIENT_ERRORS = {408, 425, 429}
+DELIVERY_LIMIT_EXCEEDED_CODE = "DELIVERY_LIMIT_EXCEEDED"
+INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE = "INTERRUPTED_HANDOFF_LIMIT_EXCEEDED"
 
 
 def exponential_backoff_with_jitter(attempt_index: int, jitter_value: float) -> float:
