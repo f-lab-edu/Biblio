@@ -1,6 +1,7 @@
 """임시 *_test DB에서 확장·pgmq 메타데이터와 사용자 테이블을 실제로 구분하는지 확인한다.
 
 PGMQ_TEST_DATABASE_URL이 가리키는 DB는 건드리지 않고 새 임시 DB를 만들었다가 지운다.
+PGMQ는 SQL로 설치되므로 *_test DB를 템플릿으로 복제해 PGMQ 스키마를 가져온다.
 """
 
 import os
@@ -35,17 +36,18 @@ async def scratch_connection() -> AsyncGenerator[AsyncConnection, None]:
     if not (admin_url.database or "").endswith("_test"):
         pytest.fail("Use a disposable *_test database")
     name = f"db_safety_{uuid4().hex[:10]}_test"
-    await _run_autocommit(admin_url, f'CREATE DATABASE "{name}"')
+    maintenance_url = admin_url.set(database="postgres")
+    await _run_autocommit(maintenance_url, f'CREATE DATABASE "{name}" TEMPLATE "{admin_url.database}"')
     engine = create_async_engine(admin_url.set(database=name))
     try:
         async with engine.begin() as connection:
-            for extension in ("pgcrypto", "vector", "pgmq"):
+            for extension in ("pgcrypto", "vector"):
                 await connection.execute(text(f"CREATE EXTENSION IF NOT EXISTS {extension}"))
         async with engine.connect() as connection:
             yield connection
     finally:
         await engine.dispose()
-        await _run_autocommit(admin_url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        await _run_autocommit(maintenance_url, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 class TestRealDatabaseGuard:
@@ -63,7 +65,18 @@ class TestRealDatabaseGuard:
 
     @pytest.mark.asyncio
     async def test_accepts_empty_alembic_version(self, scratch_connection) -> None:
-        await scratch_connection.execute(text("CREATE TABLE alembic_version (version_num varchar(32) NOT NULL)"))
+        await scratch_connection.execute(text("CREATE TABLE IF NOT EXISTS alembic_version (version_num varchar(32) NOT NULL)"))
         await scratch_connection.commit()
 
         await ensure_database_is_empty(scratch_connection)
+
+    @pytest.mark.asyncio
+    async def test_rejects_alembic_version_that_holds_a_revision(self, scratch_connection) -> None:
+        await scratch_connection.execute(
+            text("CREATE TABLE IF NOT EXISTS alembic_version (version_num varchar(32) NOT NULL)")
+        )
+        await scratch_connection.execute(text("INSERT INTO alembic_version VALUES ('0001')"))
+        await scratch_connection.commit()
+
+        with pytest.raises(NonEmptyTestDatabaseError, match="alembic_version"):
+            await ensure_database_is_empty(scratch_connection)

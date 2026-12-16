@@ -1,7 +1,8 @@
 """0016 스키마에서 구버전이 남긴 발행 누락 행을 점검하고 안전하게 재발행하는지 실제 PGMQ로 확인한다.
 
 PGMQ_TEST_DATABASE_URL이 가리키는 *_test DB에서 새 임시 DB를 만들어 0016까지만 마이그레이션한다.
-기존 DB의 데이터와 스키마는 건드리지 않고 시험이 끝나면 임시 DB를 지운다.
+PGMQ는 확장이 아니라 SQL로 설치되므로 *_test DB를 템플릿으로 복제해 PGMQ 함수를 가져온다(템플릿 DB에는 접속하지 않고
+기존 DB의 데이터와 스키마는 건드리지 않으며) 시험이 끝나면 임시 DB를 지운다.
 예: PGMQ_TEST_DATABASE_URL=postgresql+asyncpg://postgres:bench@127.0.0.1:55800/biblio_pipeline_test
 """
 
@@ -50,7 +51,6 @@ async def _install_queues(url: URL) -> None:
     engine = create_async_engine(url)
     try:
         async with engine.begin() as connection:
-            await connection.execute(text("CREATE EXTENSION IF NOT EXISTS pgmq"))
             for queue_name in QUEUES:
                 await connection.execute(text("SELECT pgmq.create(:queue_name)"), {"queue_name": queue_name})
     finally:
@@ -64,7 +64,10 @@ def legacy_database_url() -> Generator[URL, None, None]:
         pytest.fail("Use a disposable *_test database")
     database_name = f"preflight_0016_{uuid4().hex[:10]}_test"
     legacy_url = admin_url.set(database=database_name)
-    asyncio.run(_admin_statement(admin_url, f'CREATE DATABASE "{database_name}"'))
+    maintenance_url = admin_url.set(database="postgres")
+    asyncio.run(_admin_statement(
+        maintenance_url, f'CREATE DATABASE "{database_name}" TEMPLATE "{admin_url.database}"'
+    ))
     previous = os.environ.get("DATABASE_URL")
     os.environ["DATABASE_URL"] = legacy_url.render_as_string(hide_password=False)
     try:
@@ -76,7 +79,7 @@ def legacy_database_url() -> Generator[URL, None, None]:
             os.environ.pop("DATABASE_URL", None)
         else:
             os.environ["DATABASE_URL"] = previous
-        asyncio.run(_admin_statement(admin_url, f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)'))
+        asyncio.run(_admin_statement(maintenance_url, f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)'))
 
 
 @pytest_asyncio.fixture
@@ -155,8 +158,8 @@ async def _seed_legacy_state(session_factory: async_sessionmaker[AsyncSession]) 
         await _send(session, "PREPROCESS_REQUEST", {"video_ids": "not-a-list"})
         await _send(session, "DELETE_REQUEST", {"video_ids": [str(ids["deleting_batch_a"]), str(ids["deleting_batch_b"])]})
         await _send(session, "PROJECT_DELETE_REQUEST", {"project_id": str(ids["project_waiting"])})
-        await session.execute(text("SELECT pgmq.set_vt('PREPROCESS_REQUEST', :id, 3600)"), {"id": invisible_id})
-        await session.execute(text("SELECT pgmq.archive('PREPROCESS_REQUEST', :id)"), {"id": archived_id})
+        await session.execute(text("SELECT pgmq.set_vt('PREPROCESS_REQUEST', CAST(:id AS bigint), 3600)"), {"id": invisible_id})
+        await session.execute(text("SELECT pgmq.archive('PREPROCESS_REQUEST', CAST(:id AS bigint))"), {"id": archived_id})
     return ids
 
 
