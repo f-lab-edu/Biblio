@@ -31,6 +31,15 @@ class Settings(BaseSettings):
     worker_queues: list[MessageType] | None = Field(default=None, alias="WORKER_QUEUES", min_length=1)
     worker_db_budget: int = Field(default=32, alias="WORKER_DB_BUDGET", ge=2)
     worker_pool_size: int = Field(default=3, alias="WORKER_POOL_SIZE", ge=1)
+    worker_owner_tcp_keepalives_idle_sec: int = Field(
+        default=15, alias="WORKER_OWNER_TCP_KEEPALIVES_IDLE_SEC", ge=1,
+    )
+    worker_owner_tcp_keepalives_interval_sec: int = Field(
+        default=5, alias="WORKER_OWNER_TCP_KEEPALIVES_INTERVAL_SEC", ge=1,
+    )
+    worker_owner_tcp_keepalives_count: int = Field(
+        default=3, alias="WORKER_OWNER_TCP_KEEPALIVES_COUNT", ge=1,
+    )
     worker_local_concurrency: int = Field(default=8, alias="WORKER_LOCAL_CONCURRENCY", ge=1)
     worker_shutdown_grace_sec: float = Field(
         default=1200, alias="WORKER_SHUTDOWN_GRACE_SEC", gt=0, allow_inf_nan=False,

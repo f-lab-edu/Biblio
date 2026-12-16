@@ -375,7 +375,11 @@ async def create_production_bootstrap(settings: Settings) -> None:
         owner = await WorkerSession.open(
             _to_asyncpg_dsn(settings.worker_owner_database_url or settings.database_url),
             dict(global_limits(settings)),
-            db_budget=settings.worker_db_budget, pool_size=settings.worker_pool_size,
+            db_budget=settings.worker_db_budget,
+            pool_size=settings.worker_pool_size,
+            tcp_keepalives_idle_sec=settings.worker_owner_tcp_keepalives_idle_sec,
+            tcp_keepalives_interval_sec=settings.worker_owner_tcp_keepalives_interval_sec,
+            tcp_keepalives_count=settings.worker_owner_tcp_keepalives_count,
         )
     try:
         await _run_worker(settings, owner)

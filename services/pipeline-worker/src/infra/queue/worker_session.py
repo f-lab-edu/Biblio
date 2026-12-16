@@ -10,6 +10,32 @@ import asyncpg
 from src.schemas.messages import MessageType
 
 
+OWNER_TCP_KEEPALIVES_IDLE_SEC = 15
+OWNER_TCP_KEEPALIVES_INTERVAL_SEC = 5
+OWNER_TCP_KEEPALIVES_COUNT = 3
+
+
+def _build_owner_server_settings(
+    *,
+    tcp_keepalives_idle_sec: int,
+    tcp_keepalives_interval_sec: int,
+    tcp_keepalives_count: int,
+) -> dict[str, str]:
+    values = (
+        tcp_keepalives_idle_sec,
+        tcp_keepalives_interval_sec,
+        tcp_keepalives_count,
+    )
+    if any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in values):
+        raise ValueError("Worker owner TCP keepalive settings must be positive integers")
+    return {
+        "application_name": "pipeline-owner",
+        "tcp_keepalives_idle": str(tcp_keepalives_idle_sec),
+        "tcp_keepalives_interval": str(tcp_keepalives_interval_sec),
+        "tcp_keepalives_count": str(tcp_keepalives_count),
+    }
+
+
 class WorkerCapacityError(RuntimeError):
     """Another worker already reserved the remaining database capacity."""
 
@@ -24,16 +50,31 @@ class WorkerSession:
 
     @classmethod
     async def open(
-        cls, dsn: str, limits: dict[str, int], *, db_budget: int, pool_size: int,
+        cls,
+        dsn: str,
+        limits: dict[str, int],
+        *,
+        db_budget: int,
+        pool_size: int,
+        tcp_keepalives_idle_sec: int = OWNER_TCP_KEEPALIVES_IDLE_SEC,
+        tcp_keepalives_interval_sec: int = OWNER_TCP_KEEPALIVES_INTERVAL_SEC,
+        tcp_keepalives_count: int = OWNER_TCP_KEEPALIVES_COUNT,
     ) -> "WorkerSession":
         if not 0 < pool_size < db_budget or not limits:
             raise ValueError("Worker database budget must cover the pool and its owner session")
         if any(MessageType(name).value != name or limit < 1 for name, limit in limits.items()):
             raise ValueError("Invalid consumer limits")
+        server_settings = _build_owner_server_settings(
+            tcp_keepalives_idle_sec=tcp_keepalives_idle_sec,
+            tcp_keepalives_interval_sec=tcp_keepalives_interval_sec,
+            tcp_keepalives_count=tcp_keepalives_count,
+        )
         try:
             connection = await asyncpg.connect(
-                dsn, timeout=10, command_timeout=10,
-                server_settings={"application_name": "pipeline-owner"},
+                dsn,
+                timeout=10,
+                command_timeout=10,
+                server_settings=server_settings,
             )
         except asyncpg.TooManyConnectionsError as error:
             raise WorkerCapacityError("PostgreSQL refused another pipeline owner session") from error

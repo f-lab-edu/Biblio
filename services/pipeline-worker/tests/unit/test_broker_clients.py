@@ -9,7 +9,13 @@ import pytest
 
 from src.infra.queue.inmemory_broker import InMemoryBrokerClient
 from src.infra.queue.pgmq_client import PGMQBrokerClient, _ACK, _claim_sql
-from src.infra.queue.worker_session import WorkerCapacityError, WorkerSession
+from src.infra.queue.worker_session import (
+    OWNER_TCP_KEEPALIVES_COUNT,
+    OWNER_TCP_KEEPALIVES_IDLE_SEC,
+    OWNER_TCP_KEEPALIVES_INTERVAL_SEC,
+    WorkerCapacityError,
+    WorkerSession,
+)
 
 
 class _FakeConnection:
@@ -273,6 +279,8 @@ class TestPGMQHandoffTracking:
         assert len(connection.fetchvals) == 1
         release_query, release_args = connection.fetchvals[0]
         assert "pipeline_message_handoff" not in release_query
+        assert "WITH held AS MATERIALIZED" in release_query
+        assert "FROM held h" in release_query
         assert "read_ct = greatest(q.read_ct - 1, 0)" in release_query
         assert release_args == ("NORMALIZE_VIDEO", 17)
 
@@ -294,3 +302,160 @@ async def test_owner_login_limit_fails_before_opening_the_worker_pool(monkeypatc
     with pytest.raises(WorkerCapacityError, match="owner session"):
         await WorkerSession.open("unused", {"EMBED_BATCH": 1}, db_budget=4, pool_size=3)
     connect.assert_awaited_once()
+
+
+class _FakeOwnerOpenConnection:
+    def __init__(self, *, fail_on_seqscan: bool = False) -> None:
+        self.executed: list[tuple[str, tuple[Any, ...]]] = []
+        self.fetchvals: list[tuple[str, tuple[Any, ...]]] = []
+        self.closed = False
+        self.close_timeouts: list[float | None] = []
+        self._termination_listeners: list[Any] = []
+        self._fail_on_seqscan = fail_on_seqscan
+
+    def add_termination_listener(self, callback: Any) -> None:
+        self._termination_listeners.append(callback)
+
+    @asynccontextmanager
+    async def transaction(self):
+        yield
+
+    async def execute(self, query: str, *args: Any) -> None:
+        await asyncio.sleep(0)
+        self.executed.append((query, args))
+        if self._fail_on_seqscan and "enable_seqscan" in query:
+            raise RuntimeError("seqscan setup failed")
+
+    async def fetchval(self, query: str, *args: Any) -> Any:
+        await asyncio.sleep(0)
+        self.fetchvals.append((query, args))
+        if query == "SHOW max_connections":
+            return "100"
+        if "FROM pipeline_worker_policy" in query:
+            return True
+        if "FROM pipeline_consumer_slot" in query:
+            return False
+        if "pg_try_advisory_lock" in query:
+            return True
+        return None
+
+    async def close(self, timeout: float | None = None) -> None:
+        await asyncio.sleep(0)
+        self.closed = True
+        self.close_timeouts.append(timeout)
+
+
+class TestWorkerSessionKeepalive:
+    @pytest.mark.asyncio
+    async def test_open_passes_default_postgresql_tcp_keepalives_and_preserves_timeouts(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        connection = _FakeOwnerOpenConnection()
+        connect = AsyncMock(return_value=connection)
+        monkeypatch.setattr(asyncpg, "connect", connect)
+
+        session = await WorkerSession.open(
+            "postgresql://owner:secret@localhost:5432/app",
+            {"EMBED_BATCH": 1},
+            db_budget=4,
+            pool_size=3,
+        )
+
+        connect.assert_awaited_once_with(
+            "postgresql://owner:secret@localhost:5432/app",
+            timeout=10,
+            command_timeout=10,
+            server_settings={
+                "application_name": "pipeline-owner",
+                "tcp_keepalives_idle": str(OWNER_TCP_KEEPALIVES_IDLE_SEC),
+                "tcp_keepalives_interval": str(OWNER_TCP_KEEPALIVES_INTERVAL_SEC),
+                "tcp_keepalives_count": str(OWNER_TCP_KEEPALIVES_COUNT),
+            },
+        )
+        assert ("SET enable_seqscan = off", ()) in connection.executed
+        assert any("pipeline_init" in query for query, _ in connection.executed)
+        assert any("pipeline_policy" in query for query, _ in connection.executed)
+        assert any("pipeline_owner" in query for query, _ in connection.fetchvals)
+        assert any("pipeline_worker" in query for query, _ in connection.fetchvals)
+        assert not session.lost.is_set()
+        await session.close()
+        assert connection.closed is True
+        assert connection.close_timeouts == [5]
+
+    @pytest.mark.asyncio
+    async def test_open_forwards_custom_keepalive_overrides_as_strings(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        connection = _FakeOwnerOpenConnection()
+        connect = AsyncMock(return_value=connection)
+        monkeypatch.setattr(asyncpg, "connect", connect)
+
+        await WorkerSession.open(
+            "postgresql://owner:secret@localhost:5432/app",
+            {"EMBED_BATCH": 1},
+            db_budget=4,
+            pool_size=3,
+            tcp_keepalives_idle_sec=30,
+            tcp_keepalives_interval_sec=10,
+            tcp_keepalives_count=4,
+        )
+
+        assert connect.await_args is not None
+        assert connect.await_args.kwargs["timeout"] == 10
+        assert connect.await_args.kwargs["command_timeout"] == 10
+        assert connect.await_args.kwargs["server_settings"] == {
+            "application_name": "pipeline-owner",
+            "tcp_keepalives_idle": "30",
+            "tcp_keepalives_interval": "10",
+            "tcp_keepalives_count": "4",
+        }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"tcp_keepalives_idle_sec": 0},
+            {"tcp_keepalives_interval_sec": 0},
+            {"tcp_keepalives_count": 0},
+            {"tcp_keepalives_idle_sec": -1},
+            {"tcp_keepalives_count": True},
+        ],
+    )
+    async def test_open_rejects_invalid_keepalive_values_before_connecting(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        overrides: dict[str, Any],
+    ) -> None:
+        connect = AsyncMock()
+        monkeypatch.setattr(asyncpg, "connect", connect)
+
+        with pytest.raises(ValueError, match="TCP keepalive"):
+            await WorkerSession.open(
+                "postgresql://owner:secret@localhost:5432/app",
+                {"EMBED_BATCH": 1},
+                db_budget=4,
+                pool_size=3,
+                **overrides,
+            )
+
+        connect.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_open_closes_connection_when_session_setup_fails(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        connection = _FakeOwnerOpenConnection(fail_on_seqscan=True)
+        monkeypatch.setattr(asyncpg, "connect", AsyncMock(return_value=connection))
+
+        with pytest.raises(RuntimeError, match="seqscan setup failed"):
+            await WorkerSession.open(
+                "postgresql://owner:secret@localhost:5432/app",
+                {"EMBED_BATCH": 1},
+                db_budget=4,
+                pool_size=3,
+            )
+
+        assert connection.closed is True

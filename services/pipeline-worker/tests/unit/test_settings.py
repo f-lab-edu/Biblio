@@ -49,6 +49,9 @@ def test_settings_loads_defaults_from_environment(monkeypatch: pytest.MonkeyPatc
     assert settings.poll_interval_sec == pytest.approx(0.1)
     assert settings.worker_db_budget == 32
     assert settings.worker_pool_size == 3
+    assert settings.worker_owner_tcp_keepalives_idle_sec == 15
+    assert settings.worker_owner_tcp_keepalives_interval_sec == 5
+    assert settings.worker_owner_tcp_keepalives_count == 3
     assert settings.queue_sample_interval_sec == pytest.approx(0.0)
     assert settings.worker_process_sample_interval_sec == pytest.approx(0.0)
     assert settings.stt_recognizer == ""
@@ -225,3 +228,30 @@ def test_owner_login_must_share_the_orm_database(monkeypatch):
     assert "owner:testing" not in repr(settings)
     with pytest.raises(ValidationError, match="same PostgreSQL database"):
         Settings(_env_file=None, WORKER_OWNER_DATABASE_URL=other_user.replace("/app", "/other"))
+
+
+def test_settings_reads_and_validates_owner_tcp_keepalives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_env(
+        monkeypatch,
+        {
+            "WORKER_OWNER_TCP_KEEPALIVES_IDLE_SEC": "25",
+            "WORKER_OWNER_TCP_KEEPALIVES_INTERVAL_SEC": "8",
+            "WORKER_OWNER_TCP_KEEPALIVES_COUNT": "4",
+        },
+    )
+
+    settings = Settings(_env_file=None)
+
+    assert settings.worker_owner_tcp_keepalives_idle_sec == 25
+    assert settings.worker_owner_tcp_keepalives_interval_sec == 8
+    assert settings.worker_owner_tcp_keepalives_count == 4
+
+    for env_name in (
+        "WORKER_OWNER_TCP_KEEPALIVES_IDLE_SEC",
+        "WORKER_OWNER_TCP_KEEPALIVES_INTERVAL_SEC",
+        "WORKER_OWNER_TCP_KEEPALIVES_COUNT",
+    ):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **{env_name: 0})

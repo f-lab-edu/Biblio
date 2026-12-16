@@ -18,7 +18,9 @@ from src.bootstrap import (
     WorkerHandlers,
     _serve,
     _to_asyncpg_dsn,
+    build_worker_engine,
     consumer_loop_specs,
+    create_production_bootstrap,
     global_limits,
 )
 from src.config.settings import Settings
@@ -440,3 +442,80 @@ class TestServeDiagnosticIsolation:
                 for err in exc_info.value.exceptions
             )
         assert owner.lost.is_set()
+
+
+class TestOwnerKeepaliveWiring:
+    @pytest.mark.asyncio
+    async def test_bootstrap_forwards_owner_tcp_keepalives_and_closes_owner(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        settings = Settings(
+            BROKER_TYPE="pgmq",
+            DATABASE_URL="postgresql+asyncpg://user:pass@localhost:5432/app",
+            WORKER_OWNER_DATABASE_URL="postgresql+asyncpg://owner:pass@localhost:5432/app",
+            GCP_PROJECT_ID="gcp",
+            GCS_VIDEO_BUCKET_NAME="bucket",
+            EMBEDDING_API_URL="https://embedding.local/embed",
+            WORKER_OWNER_TCP_KEEPALIVES_IDLE_SEC=25,
+            WORKER_OWNER_TCP_KEEPALIVES_INTERVAL_SEC=7,
+            WORKER_OWNER_TCP_KEEPALIVES_COUNT=4,
+        )
+        captured: dict[str, Any] = {}
+
+        class _StubOwner:
+            def __init__(self) -> None:
+                self.closed = False
+
+            async def close(self) -> None:
+                await asyncio.sleep(0)
+                self.closed = True
+
+        stub_owner = _StubOwner()
+
+        async def fake_open(dsn: str, limits: dict[str, int], **kwargs: Any) -> _StubOwner:
+            await asyncio.sleep(0)
+            captured["dsn"] = dsn
+            captured["limits"] = limits
+            captured["kwargs"] = kwargs
+            return stub_owner
+
+        async def fake_run_worker(received_settings: Settings, owner: Any) -> None:
+            await asyncio.sleep(0)
+            captured["ran_with"] = (received_settings, owner)
+
+        monkeypatch.setattr(WorkerSession, "open", staticmethod(fake_open))
+        monkeypatch.setattr("src.bootstrap._run_worker", fake_run_worker)
+
+        await create_production_bootstrap(settings)
+
+        assert captured["dsn"] == "postgresql://owner:pass@localhost:5432/app"
+        assert captured["kwargs"] == {
+            "db_budget": settings.worker_db_budget,
+            "pool_size": settings.worker_pool_size,
+            "tcp_keepalives_idle_sec": 25,
+            "tcp_keepalives_interval_sec": 7,
+            "tcp_keepalives_count": 4,
+        }
+        assert captured["ran_with"] == (settings, stub_owner)
+        assert stub_owner.closed is True
+
+    def test_worker_orm_engine_does_not_enable_owner_tcp_keepalives(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        captured: dict[str, Any] = {}
+
+        def fake_create_async_engine(url: str, **kwargs: Any) -> Any:
+            captured["url"] = url
+            captured["kwargs"] = kwargs
+            return type("_StubEngine", (), {"sync_engine": object()})()
+
+        monkeypatch.setattr("src.bootstrap.create_async_engine", fake_create_async_engine)
+        monkeypatch.setattr("src.bootstrap.event.listens_for", lambda *_a, **_kw: (lambda fn: fn))
+
+        build_worker_engine("postgresql+asyncpg://user:pass@localhost:5432/app", pool_size=3)
+
+        assert captured["kwargs"]["connect_args"] == {
+            "server_settings": {"application_name": "pipeline-orm"}
+        }
