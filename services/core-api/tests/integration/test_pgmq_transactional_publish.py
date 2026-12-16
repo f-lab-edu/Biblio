@@ -7,6 +7,7 @@
 import asyncio
 import json
 import os
+import re
 from collections.abc import AsyncGenerator
 from dataclasses import replace
 from uuid import uuid4
@@ -67,8 +68,34 @@ def _messages(queue_name: str, count: int) -> list[BrokerMessage]:
     ]
 
 
+_QUEUE_NAME_PATTERN = re.compile(r"^[a-z0-9_]+$")
+_MAX_BACKWARD_CLOCK_SKEW_SEC = 5.0
+
+
+async def _wait_for_backward_clock_skew(session: AsyncSession, queue_name: str) -> None:
+    if not _QUEUE_NAME_PATTERN.fullmatch(queue_name):
+        raise ValueError(f"Unsafe test queue name: {queue_name}")
+    # VM/NTP가 CLOCK_REALTIME을 잠깐 뒤로 보정하면 지연 없는 메시지도 vt > clock_timestamp()로 잠깐 숨는다.
+    # 실제 지연 발행(vt > enqueued_at + 5s)은 기다리지 않고 즉시 실패하도록 경계를 제한한다.
+    skew_sql = text(
+        f"SELECT EXTRACT(EPOCH FROM (max(vt) - clock_timestamp())) "
+        f"FROM pgmq.q_{queue_name} "
+        f"WHERE vt <= enqueued_at + interval '5 seconds' AND vt > clock_timestamp()"
+    )
+    deadline = asyncio.get_running_loop().time() + _MAX_BACKWARD_CLOCK_SKEW_SEC
+    while True:
+        skew = await session.scalar(skew_sql)
+        if skew is None or skew <= 0:
+            return
+        remaining = deadline - asyncio.get_running_loop().time()
+        if skew > _MAX_BACKWARD_CLOCK_SKEW_SEC or remaining <= 0:
+            return
+        await asyncio.sleep(min(float(skew) + 0.02, remaining))
+
+
 async def _read_payloads(session_factory, queue_name: str) -> list[dict[str, object]]:
     async with session_factory() as session:
+        await _wait_for_backward_clock_skew(session, queue_name)
         result = await session.execute(
             text("SELECT message FROM pgmq.read(:queue_name, 30, 100) ORDER BY msg_id"),
             {"queue_name": queue_name},
