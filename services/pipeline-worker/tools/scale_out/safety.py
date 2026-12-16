@@ -73,7 +73,10 @@ def _role_access(service, queues):
                    "USAGE ON SEQUENCE pgmq.q_preprocess_request_msg_id_seq"]
     elif service == "owner":
         archive_tables = [f"pgmq.a_{name.lower()}" for name in queues]
-        tables = ["pipeline_consumer_slot", "pipeline_worker_policy", *queue_tables, *archive_tables]
+        tables = [
+            "pipeline_consumer_slot", "pipeline_worker_policy", "pipeline_message_handoff",
+            *queue_tables, *archive_tables,
+        ]
         grants.append("SELECT, INSERT, UPDATE, DELETE ON " + ", ".join(tables))
     elif service == "orm":
         grants += ["SELECT ON model_release",
