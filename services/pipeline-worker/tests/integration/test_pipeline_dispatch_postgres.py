@@ -29,6 +29,7 @@ from src.infra.queue.worker_session import WorkerCapacityError, WorkerSession
 from src.schemas.messages import MessageType, TranscribePartMessage
 from src.services.stage_delivery import execute_stage
 from src.telemetry.performance_sampler import collect_queue_sample, run_queue_sampler
+from tests.db_safety import NonEmptyTestDatabaseError, ensure_database_is_empty
 
 POSTGRES_URL = os.getenv("PIPELINE_TEST_POSTGRES_URL")
 pytestmark = pytest.mark.skipif(not POSTGRES_URL, reason="PIPELINE_TEST_POSTGRES_URL is required")
@@ -42,12 +43,13 @@ async def postgres():
         pytest.fail("Use a disposable *_test database")
     dsn = POSTGRES_URL.replace("+asyncpg", "")
     db = await asyncpg.connect(dsn)
-    if await db.fetchval("""SELECT to_regclass('video') IS NOT NULL
-            OR to_regclass('pipeline_consumer_slot') IS NOT NULL
-            OR to_regclass('pipeline_message_handoff') IS NOT NULL
-            OR to_regclass('pgmq.q_normalize_video') IS NOT NULL"""):
+    try:
+        await ensure_database_is_empty(db)
+        if await db.fetchval("SELECT to_regclass('pgmq.q_normalize_video') IS NOT NULL"):
+            raise NonEmptyTestDatabaseError(f"The {QUEUE} queue already exists")
+    except NonEmptyTestDatabaseError as exc:
         await db.close()
-        pytest.fail("Test database must be empty")
+        pytest.fail(str(exc))
     engine = create_async_engine(POSTGRES_URL, pool_size=4, max_overflow=0)
     try:
         async with engine.begin() as connection:

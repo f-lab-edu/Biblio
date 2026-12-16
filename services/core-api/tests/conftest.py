@@ -17,6 +17,7 @@ from src.infra.feedback_delivery import InMemoryFeedbackEventDeliveryClient
 from src.infra.inmemory_broker import InMemoryBrokerClient
 from src.infra.inmemory_storage import InMemoryStorageClient
 from src.main import create_app
+from tests.db_safety import ensure_url_is_empty
 from tests.support import AppContext, SessionFactory, TEST_JWT_SIGNING_KEY
 
 
@@ -50,6 +51,8 @@ def postgres_url() -> Generator[str, None, None]:
 
 @pytest.fixture(scope="session")
 def migrated_database(postgres_url: str) -> Generator[None, None, None]:
+    # 아래 downgrade와 TRUNCATE가 기존 데이터를 지우지 않도록 사용자 테이블이 있으면 먼저 중단한다.
+    ensure_url_is_empty(postgres_url)
     previous_database_url = os.environ.get("DATABASE_URL")
     os.environ["DATABASE_URL"] = postgres_url
 
