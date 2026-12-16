@@ -582,3 +582,84 @@ class TestInterruptedHandoffHandling:
         assert len(failures) == 1
         assert failures[0][1] == INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE
         assert broker.acked == [("PREPROCESS_REQUEST", "15")]
+
+
+def _delete_payload(message_type: str) -> dict:
+    payload = {
+        "message_type": message_type,
+        "payload_version": "v2",
+        "trace_id": str(uuid4()),
+        "attempt": 1,
+        "issued_at": "2026-08-20T09:00:00Z",
+    }
+    if message_type == "DELETE_REQUEST":
+        payload["video_ids"] = [str(uuid4())]
+    else:
+        payload["project_id"] = str(uuid4())
+    return payload
+
+
+class TestDeleteEnvelopeHandoffs:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("message_type", ["DELETE_REQUEST", "PROJECT_DELETE_REQUEST"])
+    async def test_delete_beyond_handoff_limit_still_runs_and_acks_after_success(
+        self, message_type: str,
+    ) -> None:
+        handled: list[str] = []
+        failures: list[str] = []
+        broker = _SingleMessageBroker(BrokerMessage(
+            receipt_handle="21", payload=_delete_payload(message_type),
+            enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC), read_ct=1, handoff_count=9,
+        ))
+        consumer = PipelineWorkerConsumer(
+            {MessageType(message_type): lambda envelope: handled.append(envelope.message_type.value)},
+            max_interrupted_handoffs=2,
+            envelope_failure_handler=lambda _envelope, code: failures.append(code),
+        )
+
+        assert await consumer.run_once(broker, message_type) is True
+        assert handled == [message_type]
+        assert failures == []
+        assert broker.acked == [(message_type, "21")]
+
+    @pytest.mark.asyncio
+    async def test_delete_beyond_handoff_limit_failure_is_retried_not_acked(self) -> None:
+        def failing_delete(_envelope: MessageEnvelope) -> None:
+            raise RuntimeError("storage unavailable")
+
+        broker = _SingleMessageBroker(BrokerMessage(
+            receipt_handle="22", payload=_delete_payload("DELETE_REQUEST"),
+            enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC), read_ct=1, handoff_count=9,
+        ))
+        consumer = PipelineWorkerConsumer(
+            {MessageType.DELETE_REQUEST: failing_delete}, max_interrupted_handoffs=2,
+        )
+
+        with pytest.raises(RuntimeError, match="storage unavailable"):
+            await consumer.run_once(broker, "DELETE_REQUEST")
+        assert broker.acked == []
+        assert broker.retried == [("DELETE_REQUEST", "22", 1)]
+
+    @pytest.mark.asyncio
+    async def test_preprocess_failure_hook_error_keeps_message_for_retry(self) -> None:
+        def broken_hook(_envelope: MessageEnvelope, _code: str) -> None:
+            raise RuntimeError("database unavailable")
+
+        broker = _SingleMessageBroker(BrokerMessage(
+            receipt_handle="23",
+            payload={
+                "message_type": "PREPROCESS_REQUEST", "payload_version": "v2",
+                "trace_id": str(uuid4()), "attempt": 1, "video_ids": [str(uuid4())],
+                "issued_at": "2026-08-20T09:00:00Z",
+            },
+            enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC), read_ct=1, handoff_count=9,
+        ))
+        consumer = PipelineWorkerConsumer(
+            {MessageType.PREPROCESS_REQUEST: lambda _envelope: None},
+            max_interrupted_handoffs=2, envelope_failure_handler=broken_hook,
+        )
+
+        with pytest.raises(RuntimeError, match="database unavailable"):
+            await consumer.run_once(broker, "PREPROCESS_REQUEST")
+        assert broker.acked == []
+        assert broker.retried == [("PREPROCESS_REQUEST", "23", 1)]

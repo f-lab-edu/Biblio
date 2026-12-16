@@ -191,13 +191,22 @@ class PipelineWorkerConsumer:
                     context,
                     state_changed_at=getattr(claim, "state_changed_at", None),
                 )
-        elif (
-            self._max_interrupted_handoffs is not None
-            and message.handoff_count > self._max_interrupted_handoffs
-        ):
+        elif self._should_quarantine_interrupted(queue_message, message):
             await self._fail_interrupted_envelope(queue_name, queue_message, message)
         else:
             await self._dispatch(queue_message, queue_message)
+
+    def _should_quarantine_interrupted(
+        self, envelope: QueueMessage, message: BrokerMessage,
+    ) -> bool:
+        # Only preprocess has a durable failed state to record. Delete messages are
+        # idempotent and their DELETING state is the only record, so they keep running.
+        return (
+            self._max_interrupted_handoffs is not None
+            and message.handoff_count > self._max_interrupted_handoffs
+            and isinstance(envelope, MessageEnvelope)
+            and envelope.is_preprocess
+        )
 
     async def _fail_interrupted_envelope(
         self,

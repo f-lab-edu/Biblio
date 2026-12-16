@@ -7,6 +7,7 @@ then runs the selected queues until shutdown or loss of the owning session.
 import asyncio
 import signal
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from typing import Any
 
@@ -177,7 +178,7 @@ class WorkerHandlers:
             return
         for video_id in envelope.video_ids:
             video = await self.videos.get_video(video_id)
-            if video is None or video.status not in {"PENDING", "UPLOADED"}:
+            if not self._is_failable_after_interruption(video):
                 continue
             await self.videos.set_failed(
                 video_id,
@@ -186,6 +187,19 @@ class WorkerHandlers:
                 failure_trace_id=envelope.trace_id,
                 expected_status=video.status,
             )
+
+    def _is_failable_after_interruption(self, video: Any) -> bool:
+        if video is None:
+            return False
+        if video.status in {"PENDING", "UPLOADED"}:
+            return True
+        if video.status != "PROCESSING":
+            return False
+        claimed_at = getattr(video, "processing_claimed_at", None)
+        stale_cutoff = datetime.now(UTC) - timedelta(
+            seconds=self.settings.stale_processing_reclaim_sec
+        )
+        return claimed_at is None or claimed_at < stale_cutoff
 
     def _delete(self) -> MessageHandler:
         return lambda envelope: self.delete_video.execute(

@@ -5,7 +5,7 @@ Tests the parts that are unit-testable without external services.
 """
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -177,7 +177,7 @@ class TestGracefulVsAbnormalShutdown:
         assert owner.released_calls == 0
 
     @pytest.mark.asyncio
-    async def test_interrupted_preprocess_envelope_marks_only_pending_or_uploaded_videos_failed(
+    async def test_interrupted_preprocess_envelope_skips_fresh_processing_claims(
         self,
     ) -> None:
         uploaded_id = uuid4()
@@ -191,12 +191,21 @@ class TestGracefulVsAbnormalShutdown:
                     uploaded_id: "UPLOADED",
                     processing_id: "PROCESSING",
                 }
+                self.fresh_claim = datetime.now(UTC)
 
             async def get_video(self, video_id):
                 status = self._statuses.get(video_id)
                 if status is None:
                     return None
-                return type("_Video", (), {"id": video_id, "status": status})()
+                return type(
+                    "_Video",
+                    (),
+                    {
+                        "id": video_id,
+                        "status": status,
+                        "processing_claimed_at": self.fresh_claim,
+                    },
+                )()
 
             async def set_failed(
                 self,
@@ -245,6 +254,43 @@ class TestGracefulVsAbnormalShutdown:
                 "UPLOADED",
             )
         ]
+
+
+    @pytest.mark.asyncio
+    async def test_interrupted_preprocess_envelope_fails_stale_processing_video(self) -> None:
+        video_id = uuid4()
+        trace_id = uuid4()
+        failed: list[tuple[object, str]] = []
+
+        class _Videos:
+            async def get_video(self, requested_id):
+                return type("_Video", (), {
+                    "id": requested_id,
+                    "status": "PROCESSING",
+                    "processing_claimed_at": datetime.now(UTC) - timedelta(days=1),
+                })()
+
+            async def set_failed(self, requested_id, *, expected_status, **_kwargs) -> bool:
+                failed.append((requested_id, expected_status))
+                return True
+
+        handlers = WorkerHandlers(_sqlite_settings(), None, None, None)
+        handlers.__dict__["videos"] = _Videos()
+        envelope = MessageEnvelope(
+            message_type=MessageType.PREPROCESS_REQUEST, payload_version="v2",
+            trace_id=trace_id, attempt=1, video_ids=[video_id], issued_at=datetime.now(UTC),
+        )
+
+        await handlers._fail_interrupted_envelope(envelope, INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE)
+
+        assert failed == [(video_id, "PROCESSING")]
+
+
+def _sqlite_settings() -> Settings:
+    return Settings(
+        BROKER_TYPE="inmemory", DATABASE_URL="sqlite", GCP_PROJECT_ID="gcp",
+        GCS_VIDEO_BUCKET_NAME="bucket", EMBEDDING_API_URL="https://embedding.local/embed",
+    )
 
 
 class _ServeOwnerConnection:
