@@ -5,34 +5,23 @@ on:
     paths:
       - "services/core-api/**"
       - "packages/test-support/**"
+      - "infra/e2e-db/**"
       - ".github/workflows/core-api-ci.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
 
 jobs:
   core-api:
     runs-on: ubuntu-latest
 
-    services:
-      postgres:
-        image: pgvector/pgvector:pg16
-        env:
-          POSTGRES_DB: app
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d app"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
     defaults:
       run:
         working-directory: services/core-api
 
     env:
-      DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/app
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/app
+      CORE_TEST_POSTGRES_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/core_api_test
+      PGMQ_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/core_api_test
 
     steps:
       - name: Checkout
@@ -49,16 +38,54 @@ jobs:
       - name: Install dependencies
         run: |
           poetry config virtualenvs.in-project true
-          poetry install
+          poetry install --no-interaction
 
-      - name: Verify Docker for Testcontainers
+      - name: Verify Docker
         run: docker version
+
+      - name: Start isolated CI PostgreSQL (pgvector + PGMQ)
+        working-directory: .
+        run: >-
+          bash .github/scripts/start_pgmq_ci_db.sh
+          --container-name biblio-ci-core-api-db
+          --port 5432
+          --test-db core_api_test
+          --extra-db app
 
       - name: Run Alembic migrations
         run: poetry run poe migrate
 
       - name: Run test suite
-        run: poetry run poe test
+        run: poetry run poe test --junitxml="${{ runner.temp }}/core-api-test-junit.xml"
+
+      - name: Verify required PostgreSQL and PGMQ tests ran
+        working-directory: .
+        run: >-
+          python3 .github/scripts/verify_required_pytest_xml.py
+          --junit "${{ runner.temp }}/core-api-test-junit.xml"
+          --forbid-skips
+          --require tests.integration.test_db_safety_postgres.TestRealDatabaseGuard
+          --require tests.integration.test_pipeline_delivery_preflight.TestLegacyPreflight
+          --require tests.integration.test_pipeline_delivery_preflight.TestRepublishOneTarget
+          --require tests.integration.test_pgmq_transactional_publish.TestPGMQSendBatchTransaction
+          --require tests.integration.test_pgmq_transactional_publish.TestVideoIngestTransaction
 
       - name: Run coverage gate
-        run: poetry run poe cov
+        run: poetry run poe cov --junitxml="${{ runner.temp }}/core-api-cov-junit.xml"
+
+      - name: Verify required PostgreSQL and PGMQ tests ran in coverage gate
+        working-directory: .
+        run: >-
+          python3 .github/scripts/verify_required_pytest_xml.py
+          --junit "${{ runner.temp }}/core-api-cov-junit.xml"
+          --forbid-skips
+          --require tests.integration.test_db_safety_postgres.TestRealDatabaseGuard
+          --require tests.integration.test_pipeline_delivery_preflight.TestLegacyPreflight
+          --require tests.integration.test_pipeline_delivery_preflight.TestRepublishOneTarget
+          --require tests.integration.test_pgmq_transactional_publish.TestPGMQSendBatchTransaction
+          --require tests.integration.test_pgmq_transactional_publish.TestVideoIngestTransaction
+
+      - name: Stop CI PostgreSQL container
+        if: always()
+        working-directory: .
+        run: docker rm -f biblio-ci-core-api-db || true

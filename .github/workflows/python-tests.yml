@@ -5,15 +5,21 @@ on:
     paths:
       - "services/pipeline-worker/**"
       - "packages/test-support/**"
+      - "infra/e2e-db/**"
       - ".github/workflows/python-tests.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
 
 jobs:
   pipeline-worker:
     runs-on: ubuntu-latest
+
     defaults:
       run:
         working-directory: services/pipeline-worker
+
+    env:
+      PIPELINE_TEST_POSTGRES_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/pipeline_worker_test
 
     steps:
       - name: Checkout
@@ -32,8 +38,46 @@ jobs:
           poetry config virtualenvs.in-project true
           poetry install --no-interaction
 
-      - name: Run test suite
-        run: poetry run poe check
+      - name: Verify Docker
+        run: docker version
+
+      - name: Start isolated CI PostgreSQL (pgvector + PGMQ)
+        working-directory: .
+        run: >-
+          bash .github/scripts/start_pgmq_ci_db.sh
+          --container-name biblio-ci-pipeline-worker-db
+          --port 5432
+          --test-db pipeline_worker_test
+
+      - name: Run unit test suite
+        run: poetry run poe unit --junitxml="${{ runner.temp }}/pipeline-worker-unit-junit.xml"
+
+      - name: Run integration test suite
+        run: poetry run poe integration --junitxml="${{ runner.temp }}/pipeline-worker-integration-junit.xml"
+
+      - name: Verify required PostgreSQL and PGMQ tests ran
+        working-directory: .
+        run: >-
+          python3 .github/scripts/verify_required_pytest_xml.py
+          --junit "${{ runner.temp }}/pipeline-worker-unit-junit.xml"
+          --junit "${{ runner.temp }}/pipeline-worker-integration-junit.xml"
+          --forbid-skips
+          --require tests.integration.test_worker_session_keepalive_postgres
+          --require tests.integration.test_pipeline_dispatch_postgres
 
       - name: Run coverage gate
-        run: poetry run poe coverage
+        run: poetry run poe coverage --junitxml="${{ runner.temp }}/pipeline-worker-coverage-junit.xml"
+
+      - name: Verify required PostgreSQL and PGMQ tests ran in coverage gate
+        working-directory: .
+        run: >-
+          python3 .github/scripts/verify_required_pytest_xml.py
+          --junit "${{ runner.temp }}/pipeline-worker-coverage-junit.xml"
+          --forbid-skips
+          --require tests.integration.test_worker_session_keepalive_postgres
+          --require tests.integration.test_pipeline_dispatch_postgres
+
+      - name: Stop CI PostgreSQL container
+        if: always()
+        working-directory: .
+        run: docker rm -f biblio-ci-pipeline-worker-db || true
