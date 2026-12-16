@@ -111,13 +111,25 @@ class OfflineReplay(replay.Replay):
         async def track_skips(consumer, context):
             decision = await claim(consumer, context)
             if not decision.should_execute:
-                self.record("skip", context.message_id, stage=context.queue_name, reason=decision.reason)
+                details = {"stage": context.queue_name, "reason": decision.reason}
+                if (read_ct := getattr(context, "read_count", None)) is not None:
+                    details["read_ct"] = int(read_ct)
+                if (handoff_count := getattr(context, "handoff_count", None)) is not None:
+                    details["handoff_count"] = int(handoff_count)
+                self.record("skip", context.message_id, **details)
             return decision
 
         async def track(consumer, message, handler_input):
             stage = message.message_type.value
             key = str(getattr(handler_input, "message_id", message.trace_id))
-            self.record("start", key, stage=stage, trace=str(message.trace_id))
+            details = {"stage": stage, "trace": str(message.trace_id)}
+            if (attempt := getattr(message, "attempt", None)) is not None:
+                details["attempt"] = int(attempt)
+            if (read_ct := getattr(handler_input, "read_count", None)) is not None:
+                details["read_ct"] = int(read_ct)
+            if (handoff_count := getattr(handler_input, "handoff_count", None)) is not None:
+                details["handoff_count"] = int(handoff_count)
+            self.record("start", key, **details)
             outcome = "exception"
             try:
                 result = await dispatch(consumer, message, handler_input)
@@ -125,6 +137,9 @@ class OfflineReplay(replay.Replay):
                 if stage in replay.bootstrap.STAGE_QUEUE_NAMES:
                     await self._pause_victim("after-" + stage)
                 return result
+            except asyncio.CancelledError:
+                outcome = "cancelled"
+                raise
             finally:
                 self.record("end", key, stage=stage, outcome=outcome)
 

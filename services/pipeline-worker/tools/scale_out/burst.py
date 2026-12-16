@@ -70,16 +70,67 @@ def read_events(folder):
                     yield json.loads(line)
 
 
+def _detect_handoff(
+    event,
+    identity,
+    pid,
+    in_flight,
+    last_ended,
+    seen_handoff,
+    seen_read_ct,
+    kill_sent,
+):
+    raw_handoff = event.get("handoff_count")
+    raw_read_ct = event.get("read_ct")
+    prev_read_ct = seen_read_ct.get(identity)
+    read_ct_increased = (
+        raw_read_ct is not None
+        and prev_read_ct is not None
+        and int(raw_read_ct) > prev_read_ct
+    )
+    if raw_read_ct is not None:
+        seen_read_ct[identity] = max(prev_read_ct or 0, int(raw_read_ct))
+
+    if raw_handoff is not None:
+        handoff_ct = int(raw_handoff)
+        prev_handoff = seen_handoff.get(identity, 0)
+        if handoff_ct > prev_handoff:
+            seen_handoff[identity] = handoff_ct
+            in_flight[identity].difference_update({p for p in in_flight[identity] if p != pid})
+            last_ended.pop(identity, None)
+            return handoff_ct - prev_handoff
+
+    interrupted_peers = {p for p in in_flight[identity] if p != pid}
+    if interrupted_peers:
+        in_flight[identity].difference_update(interrupted_peers)
+        last_ended.pop(identity, None)
+        return 1
+
+    previous = last_ended.get(identity)
+    if previous is not None and not read_ct_increased:
+        prev_pid, prev_outcome, ended_at = previous
+        was_signaled = prev_pid in kill_sent and ended_at >= kill_sent[prev_pid]
+        if prev_pid != pid and (prev_outcome == "cancelled" or was_signaled):
+            last_ended.pop(identity, None)
+            return 1
+
+    return 0
+
+
 def analyze(folder, kills):
     active, peak = defaultdict(set), Counter()
-    calls, repeated, seen, skipped = Counter(), Counter(), set(), Counter()
+    calls, repeated, seen, skipped, handoffs = Counter(), Counter(), set(), Counter(), Counter()
+    in_flight = defaultdict(set)
+    last_ended, seen_handoff, seen_read_ct = {}, {}, {}
     stops = {k["pid"]: k["exit"] for k in kills}
+    kill_sent = {k["pid"]: k["sent"] for k in kills if "sent" in k}
     replacements = {k["replacement_pid"]: k for k in kills if "replacement_pid" in k}
     for event in sorted(read_events(folder), key=lambda item: item["t"]):
         if event["op"] == "worker":
             continue
         op, stage, pid = event["op"], event["stage"], event["pid"]
         key = (pid, event["key"])
+        identity = stage, event["key"]
         if op in ("start", "skip"):
             if replacement := replacements.pop(pid, None):
                 replacement["replacement_first_work_ms"] = round((event["t"] - replacement["sent"]) * 1000, 2)
@@ -88,6 +139,11 @@ def analyze(folder, kills):
                         and stage == kill["stage"] and pid != kill["pid"]):
                     kill.setdefault("resume_ms", round((event["t"] - kill["sent"]) * 1000, 2))
                     kill.setdefault("handoff", event.get("reason", op))
+        if op in ("start", "call", "skip"):
+            handoffs[stage] += _detect_handoff(
+                event, identity, pid, in_flight, last_ended,
+                seen_handoff, seen_read_ct, kill_sent,
+            )
         if op == "skip":
             skipped[stage] += 1
         elif op in ("start", "call"):
@@ -95,12 +151,14 @@ def analyze(folder, kills):
             active[stage].add(key)
             peak[stage] = max(peak[stage], len(active[stage]))
             calls[stage] += 1
-            identity = stage, event["key"]
             repeated[stage] += int(identity in seen)
             seen.add(identity)
+            in_flight[identity].add(pid)
         else:
             active[stage].discard(key)
-    return dict(peaks=peak, calls=calls, repeated=repeated, skipped=skipped)
+            in_flight[identity].discard(pid)
+            last_ended[identity] = (pid, event.get("outcome", event.get("status")), event["t"])
+    return dict(peaks=peak, calls=calls, repeated=repeated, skipped=skipped, handoffs=handoffs)
 
 
 async def inject(folder, workers, kills, sig, stage, args):

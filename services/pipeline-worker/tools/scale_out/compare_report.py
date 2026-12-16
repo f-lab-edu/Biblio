@@ -9,7 +9,7 @@ import numpy as np
 
 from .calibrate import BASE
 from .compare_series import ALIASES, MIB, table
-from .compare_stats import STARTUP, exclusion_suffix, percentile
+from .compare_stats import STARTUP, delivery_retry_metrics, exclusion_suffix, percentile
 
 PER_MINUTE = 60
 GAUGES = ("db_bytes", "queue_bytes", "archive_bytes", "public_bytes", "dead_tuples", "autovacuum")
@@ -99,6 +99,8 @@ def trial(folder: Path):
     end = config["duration"] if config["rate"] else len(timeline)
     rows = timeline[STARTUP:end] if config["rate"] else timeline
     elapsed = (result["stopped"] if summary["timeout"] else result["drained"]) - result["start"]
+    if "retry_summary" not in summary:
+        summary = {**summary, **delivery_retry_metrics(result, folder=folder)}
     metrics = dict(numeric_fields(summary))
     metrics.update(occupancy(rows))
     metrics.update(process_totals(rows))

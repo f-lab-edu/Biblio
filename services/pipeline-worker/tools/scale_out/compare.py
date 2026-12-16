@@ -21,6 +21,20 @@ from .safety import DSN, OUT, ROOT, check_memory, offline, require_empty
 
 BASE = OUT / "comparison"
 WORKER = ROOT / "services/pipeline-worker"
+BEFORE_SCHEMA = "0016_pipeline_failed_stages"
+AFTER_SCHEMAS = frozenset({
+    "0019_pipeline_references",
+    "0020_pipeline_message_handoff",
+    "0021_stt_operation_checkpoint",
+})
+REDELIVERY_QUEUES = (
+    "PREPROCESS_REQUEST",
+    "NORMALIZE_VIDEO",
+    "TRANSCRIBE_PART",
+    "ASSEMBLE_CHUNKS",
+    "ENRICH_CHUNK",
+    "EMBED_BATCH",
+)
 SCOPE = "SELECT oid FROM pg_database WHERE datname=current_database()"
 RESET_STATS = f"SELECT pg_stat_statements_reset(0,({SCOPE}),0)"
 REJECT = """
@@ -250,21 +264,96 @@ async def audit(db, args, folder, stats):
     stats["queues"] = {q: await db.fetchval(f"select count(*) from pgmq.q_{q.lower()}") for q in run.QUEUES}
     stats["archives"] = {q: await db.fetchval(f"select count(*) from pgmq.a_{q.lower()}") for q in run.QUEUES}
     if args.workers:
+        warm_video = stats["warm"]["video"]
         stats.update(burst.analyze(folder, stats["kills"]))
         stats["incomplete"] = await burst.verify_results(db, ids, single_chunk=args.mode == "short")
         stats["matched"] = await burst.verified_archives(db, require_trace=args.side == "after")
         stats["stuck"] = len(registered-set(stats["terminal"]))
-        stats["attempts"] = dict(await db.fetchrow(RETRIES))
+        published = await published_retries(db, exclude_video=UUID(warm_video))
+        stats["published_attempts"] = published
+        stats["attempts"] = published
+        stats["redeliveries"] = await same_receipt_redeliveries(db, exclude_video=warm_video)
+        stats["pending_handoffs"] = await active_db_handoffs(db)
     stats["deadlocks"] = (await burst.counters(db))["deadlocks"] - stats["deadlocks_at_start"]
 
 
-RETRIES = """
+PUBLISHED_RETRIES = """
 SELECT
- (SELECT sum(greatest(normalization_attempt_count-1,0)) FROM pipeline_run) AS normalize,
- (SELECT sum(greatest(attempt_count-1,0)) FROM pipeline_audio_part) AS stt,
- (SELECT sum(greatest(enrichment_attempt_count-1,0)) FROM pipeline_chunk_work) AS vision,
- (SELECT sum(greatest(attempt_count-1,0)) FROM pipeline_embedding_batch) AS embed
+ COALESCE((SELECT sum(greatest(normalization_attempt_count-1,0)) FROM pipeline_run
+           WHERE ($1::uuid IS NULL OR video_id <> $1)), 0) AS normalize,
+ COALESCE((SELECT sum(greatest(p.attempt_count-1,0)) FROM pipeline_audio_part p
+           JOIN pipeline_run r ON r.id = p.pipeline_run_id
+           WHERE ($1::uuid IS NULL OR r.video_id <> $1)), 0) AS stt,
+ COALESCE((SELECT sum(greatest(w.enrichment_attempt_count-1,0)) FROM pipeline_chunk_work w
+           JOIN pipeline_run r ON r.id = w.pipeline_run_id
+           WHERE ($1::uuid IS NULL OR r.video_id <> $1)), 0) AS vision,
+ COALESCE((SELECT sum(greatest(b.attempt_count-1,0)) FROM pipeline_embedding_batch b
+           WHERE ($1::uuid IS NULL OR NOT EXISTS (
+               SELECT 1 FROM pipeline_chunk_work w
+               JOIN pipeline_run r ON r.id = w.pipeline_run_id
+               WHERE w.embedding_batch_id = b.batch_id AND r.video_id = $1
+           ))), 0) AS embed
 """
+RETRIES = PUBLISHED_RETRIES
+
+
+async def published_retries(db, *, exclude_video: UUID | None = None) -> dict[str, int]:
+    row = await db.fetchrow(PUBLISHED_RETRIES, exclude_video)
+    return {key: int(value or 0) for key, value in dict(row).items()}
+
+
+def _redelivery_filter(queue: str) -> str:
+    if queue == "PREPROCESS_REQUEST":
+        return "($1::text IS NULL OR message->'video_ids'->>0 IS DISTINCT FROM $1)"
+    if queue == "EMBED_BATCH":
+        return (
+            "($1::text IS NULL OR NOT EXISTS ("
+            "SELECT 1 FROM pipeline_chunk_work w "
+            "JOIN pipeline_run r ON r.id = w.pipeline_run_id "
+            "WHERE w.embedding_batch_id::text = message->>'batch_id' AND r.video_id::text = $1))"
+        )
+    return "($1::text IS NULL OR message->>'video_id' IS DISTINCT FROM $1)"
+
+
+async def same_receipt_redeliveries(
+    db,
+    *,
+    queues=REDELIVERY_QUEUES,
+    exclude_video: str | None = None,
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for queue in queues:
+        if queue not in REDELIVERY_QUEUES:
+            raise ValueError(f"Unsupported redelivery queue: {queue}")
+        lower = queue.lower()
+        tables = []
+        for prefix in ("q", "a"):
+            table_name = f"pgmq.{prefix}_{lower}"
+            if await db.fetchval("SELECT to_regclass($1) IS NOT NULL", table_name):
+                tables.append(table_name)
+        if not tables:
+            counts[queue] = 0
+            continue
+        predicate = _redelivery_filter(queue)
+        union_sql = " UNION ALL ".join(
+            f"SELECT read_ct FROM {table_name} WHERE {predicate}" for table_name in tables
+        )
+        total = await db.fetchval(
+            f"SELECT COALESCE(sum(greatest(read_ct - 1, 0)), 0) FROM ({union_sql}) deliveries",
+            exclude_video,
+        )
+        counts[queue] = int(total or 0)
+    return counts
+
+
+async def active_db_handoffs(db) -> dict[str, int]:
+    if not await db.fetchval("SELECT to_regclass('pipeline_message_handoff') IS NOT NULL"):
+        return {}
+    rows = await db.fetch(
+        "SELECT queue_name, COALESCE(sum(handoff_count), 0) AS total "
+        "FROM pipeline_message_handoff GROUP BY queue_name"
+    )
+    return {row["queue_name"]: int(row["total"] or 0) for row in rows}
 
 
 async def clean(db, user, legacy):
@@ -273,6 +362,8 @@ async def clean(db, user, legacy):
         await run.cleanup(db, user, ids)
         if not legacy:
             await db.execute("DELETE FROM pipeline_consumer_slot; DELETE FROM pipeline_worker_policy")
+            if await db.fetchval("SELECT to_regclass('pipeline_message_handoff') IS NOT NULL"):
+                await db.execute("DELETE FROM pipeline_message_handoff")
     await require_empty(db)
     for q in run.QUEUES:
         if await db.fetchval(f"SELECT EXISTS(SELECT FROM pgmq.q_{q.lower()} UNION ALL SELECT FROM pgmq.a_{q.lower()})"):
@@ -323,7 +414,8 @@ async def experiment(args):
     try:
         await require_empty(db)
         version = await db.fetchval("SELECT version_num FROM alembic_version")
-        if version != ("0016_pipeline_failed_stages" if legacy else "0019_pipeline_references"):
+        expected_versions = {BEFORE_SCHEMA} if legacy else AFTER_SCHEMAS
+        if version not in expected_versions:
             raise RuntimeError(f"Unexpected schema {version}")
         await run.prepare(db)
         for queue in run.QUEUES:

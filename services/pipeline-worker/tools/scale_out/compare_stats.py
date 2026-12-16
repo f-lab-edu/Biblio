@@ -5,10 +5,69 @@ from collections import Counter, defaultdict
 import numpy as np
 from scipy.stats import mannwhitneyu
 
+from . import burst
 from .compare_series import ALIASES, MIB, export
 
 STARTUP = 30
 EDGE_WINDOW = 30
+ADAPTER_STAGES = ("stt", "vision", "embed")
+
+
+def _normalize_counts(mapping):
+    if not isinstance(mapping, dict):
+        return {}
+    return {key: int(value or 0) for key, value in mapping.items()}
+
+
+def delivery_retry_metrics(result, folder=None):
+    """Separate published attempt_count, same-receipt read_ct redeliveries, handoffs, and repeated calls."""
+    raw_published = result.get("published_attempts")
+    if raw_published is None:
+        raw_published = result.get("attempts")
+    published_attempts = _normalize_counts(raw_published)
+    repeated = _normalize_counts(result.get("repeated"))
+
+    raw_redeliveries = result.get("redeliveries")
+    redeliveries = None if raw_redeliveries is None else _normalize_counts(raw_redeliveries)
+
+    raw_handoffs = result.get("handoffs")
+    if raw_handoffs is not None:
+        handoffs = _normalize_counts(raw_handoffs)
+    elif folder is not None and (folder / "events.jsonl").is_file():
+        kills_copy = [dict(kill) for kill in (result.get("kills") or [])]
+        handoffs = _normalize_counts(burst.analyze(folder, kills_copy)["handoffs"])
+    else:
+        handoffs = {}
+
+    pending_handoffs = _normalize_counts(result.get("pending_handoffs"))
+
+    queue_repeated = {stage: count for stage, count in repeated.items() if stage in ALIASES}
+    adapter_repeated = {stage: count for stage, count in repeated.items() if stage in ADAPTER_STAGES}
+    queue_handoffs = {stage: count for stage, count in handoffs.items() if stage in ALIASES}
+
+    retry_summary = {
+        "published_attempts_total": sum(published_attempts.values()),
+        "interrupted_handoffs_total": sum(queue_handoffs.values()),
+        "pending_handoffs_total": sum(pending_handoffs.values()),
+        "repeated_stage_calls_total": sum(queue_repeated.values()),
+        "repeated_adapter_calls_total": sum(adapter_repeated.values()),
+    }
+    if redeliveries is not None:
+        retry_summary["same_receipt_redeliveries_total"] = sum(redeliveries.values())
+        retry_summary["delivery_retries_total"] = (
+            retry_summary["published_attempts_total"]
+            + retry_summary["same_receipt_redeliveries_total"]
+        )
+
+    return dict(
+        attempts=published_attempts,
+        published_attempts=published_attempts,
+        redeliveries=redeliveries,
+        handoffs=handoffs,
+        pending_handoffs=pending_handoffs,
+        repeats=repeated,
+        retry_summary=retry_summary,
+    )
 
 
 def exclusion_suffix(summary):
@@ -103,11 +162,12 @@ def metrics_for_run(folder):
     span = r.get("stopped", max(ready, default=r["sent_end"])) - start
     sample = distributions(requests, events)
     response_counts = Counter(x["status"] for x in requests)
+    retry_fields = delivery_retry_metrics(r, folder=folder)
     stats = dict(n=len(requests), done=len(ready), elapsed=span, timeout=r["timeout"],
                  rps=len(ready)/span, warmup=r["warm"]["seconds"], status=dict(response_counts),
                  http_503=response_counts[503]/len(requests), cleanup=r["cleanup_seconds"],
                  offer_per_s=len(requests)/(duration if rate else max(x["end"] for x in requests)-start),
-                 peaks=r["peaks"], repeats=r["repeated"], attempts=r["attempts"], deadlocks=r["deadlocks"],
+                 peaks=r["peaks"], deadlocks=r["deadlocks"], **retry_fields,
                  lost=r["lost"], duplicates=sum(r["duplicates"].values()), stuck=r["stuck"],
                  incomplete=r["incomplete"], orphan=r["orphan"], queue_residue=sum(r["queues"].values()),
                  latency={k: dict(n=len(v), **percentile(v)) for k, v in sample.items()})
