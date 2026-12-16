@@ -20,6 +20,8 @@ from tools.scale_out.compare_stats import (
     rate_metrics,
 )
 
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
 
 def test_clock_retains_a_late_send_in_the_scheduled_latency():
     samples = [{"t": 1000 + i * 1.003, "mono": 100 + i} for i in range(181)]
@@ -553,7 +555,11 @@ def _docker_reading(t: float, mono: float | None = None) -> dict[str, object]:
 
 class TestSchemaVerification:
     @pytest.mark.asyncio
-    async def test_current_after_source_requires_exact_0021_and_rejects_0019_and_0020(self) -> None:
+    async def test_current_after_source_requires_exact_0021_and_rejects_0019_and_0020(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(compare, "ROOT", REPO_ROOT)
         args = SimpleNamespace(side="after")
 
         assert compare.expected_schema(args) == "0021_stt_operation_checkpoint"
@@ -868,7 +874,7 @@ class TestWallClockRollbackAlignment:
         assert terminal_log["mono"] == pytest.approx(terminal["vid-1"]["mono"])
 
         # 2) Exercise real compare_api.record_response and ingress.IngressClock in core-api/.venv.
-        core_api_dir = compare.ROOT / "services" / "core-api"
+        core_api_dir = REPO_ROOT / "services" / "core-api"
         core_python = core_api_dir / ".venv" / "bin" / "python"
         scale_out_dir = Path(compare.__file__).resolve().parent
         probe = """
