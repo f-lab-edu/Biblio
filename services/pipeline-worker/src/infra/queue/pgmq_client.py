@@ -126,6 +126,10 @@ _ACK = (
     """
 )
 
+# Archives the delivery but keeps its handoff row, so the pair (archive row, handoff row)
+# identifies a quarantined message until an operator requeues it.
+_QUARANTINE = _RELEASE + "SELECT pgmq.archive($1, $3) FROM released"
+
 
 class PGMQBrokerClient(BrokerClient):
     def __init__(self, pool: WorkerSession) -> None:
@@ -215,6 +219,14 @@ class PGMQBrokerClient(BrokerClient):
             )
             if not archived:
                 raise RuntimeError("Acknowledgement lost ownership of the delivery")
+
+    async def quarantine(self, queue_name: str, receipt_handle: str) -> None:
+        async with self._pool.acquire() as connection:
+            archived = await connection.fetchval(
+                _QUARANTINE, queue_name, self._pool.owner, int(receipt_handle),
+            )
+            if not archived:
+                raise RuntimeError("Quarantine lost ownership of the delivery")
 
     @staticmethod
     def _normalize_payload(raw_payload: Any) -> dict:

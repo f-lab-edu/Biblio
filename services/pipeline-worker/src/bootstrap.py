@@ -173,20 +173,31 @@ class WorkerHandlers:
         self,
         envelope: MessageEnvelope,
         failure_code: str,
-    ) -> None:
+    ) -> bool:
+        """Return False while any video still has a fresh processing claim."""
         if not envelope.is_preprocess or not envelope.video_ids:
-            return
+            return True
+        resolved = True
         for video_id in envelope.video_ids:
             video = await self.videos.get_video(video_id)
-            if not self._is_failable_after_interruption(video):
-                continue
-            await self.videos.set_failed(
-                video_id,
-                failed_stage="DOWNLOAD",
-                failure_code=failure_code,
-                failure_trace_id=envelope.trace_id,
-                expected_status=video.status,
-            )
+            if self._has_fresh_processing_claim(video):
+                resolved = False
+            elif self._is_failable_after_interruption(video):
+                await self.videos.set_failed(
+                    video_id,
+                    failed_stage="DOWNLOAD",
+                    failure_code=failure_code,
+                    failure_trace_id=envelope.trace_id,
+                    expected_status=video.status,
+                )
+        return resolved
+
+    def _has_fresh_processing_claim(self, video: Any) -> bool:
+        return (
+            video is not None
+            and video.status == "PROCESSING"
+            and not self._is_failable_after_interruption(video)
+        )
 
     def _is_failable_after_interruption(self, video: Any) -> bool:
         if video is None:

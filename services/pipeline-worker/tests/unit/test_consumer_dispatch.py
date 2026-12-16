@@ -6,6 +6,7 @@ import pytest
 from loguru import logger
 
 from src.infra.queue.consumer import (
+    InterruptedHandoffPending,
     MessageDispatchError,
     PipelineWorkerConsumer,
     StageDispatchContext,
@@ -371,6 +372,7 @@ class _SingleMessageBroker:
         self._messages = [message]
         self.acked: list[tuple[str, str]] = []
         self.retried: list[tuple[str, str, int]] = []
+        self.quarantined: list[tuple[str, str]] = []
 
     async def enqueue(self, queue_name: str, payload: dict) -> None:
         del queue_name, payload
@@ -386,6 +388,9 @@ class _SingleMessageBroker:
 
     async def ack(self, queue_name: str, receipt_handle: str) -> None:
         self.acked.append((queue_name, receipt_handle))
+
+    async def quarantine(self, queue_name: str, receipt_handle: str) -> None:
+        self.quarantined.append((queue_name, receipt_handle))
 
 
 class TestInterruptedHandoffHandling:
@@ -602,34 +607,68 @@ def _delete_payload(message_type: str) -> dict:
 class TestDeleteEnvelopeHandoffs:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("message_type", ["DELETE_REQUEST", "PROJECT_DELETE_REQUEST"])
-    async def test_delete_beyond_handoff_limit_still_runs_and_acks_after_success(
+    async def test_delete_beyond_handoff_limit_is_quarantined_without_running(
         self, message_type: str,
     ) -> None:
         handled: list[str] = []
-        failures: list[str] = []
         broker = _SingleMessageBroker(BrokerMessage(
             receipt_handle="21", payload=_delete_payload(message_type),
-            enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC), read_ct=1, handoff_count=9,
+            enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC), read_ct=1, handoff_count=3,
         ))
         consumer = PipelineWorkerConsumer(
-            {MessageType(message_type): lambda envelope: handled.append(envelope.message_type.value)},
+            {MessageType(message_type): lambda envelope: handled.append(message_type)},
             max_interrupted_handoffs=2,
-            envelope_failure_handler=lambda _envelope, code: failures.append(code),
+        )
+
+        assert await consumer.run_once(broker, message_type) is True
+        assert handled == []
+        assert broker.quarantined == [(message_type, "21")]
+        assert broker.acked == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("message_type", ["DELETE_REQUEST", "PROJECT_DELETE_REQUEST"])
+    async def test_delete_at_handoff_limit_still_runs_and_acks(self, message_type: str) -> None:
+        handled: list[str] = []
+        broker = _SingleMessageBroker(BrokerMessage(
+            receipt_handle="24", payload=_delete_payload(message_type),
+            enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC), read_ct=1, handoff_count=2,
+        ))
+        consumer = PipelineWorkerConsumer(
+            {MessageType(message_type): lambda envelope: handled.append(message_type)},
+            max_interrupted_handoffs=2,
         )
 
         assert await consumer.run_once(broker, message_type) is True
         assert handled == [message_type]
-        assert failures == []
-        assert broker.acked == [(message_type, "21")]
+        assert broker.acked == [(message_type, "24")]
+        assert broker.quarantined == []
 
     @pytest.mark.asyncio
-    async def test_delete_beyond_handoff_limit_failure_is_retried_not_acked(self) -> None:
+    async def test_delete_quarantine_failure_is_not_acked(self) -> None:
+        class _FailingQuarantineBroker(_SingleMessageBroker):
+            async def quarantine(self, queue_name: str, receipt_handle: str) -> None:
+                raise RuntimeError("Quarantine lost ownership of the delivery")
+
+        broker = _FailingQuarantineBroker(BrokerMessage(
+            receipt_handle="25", payload=_delete_payload("DELETE_REQUEST"),
+            enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC), read_ct=1, handoff_count=9,
+        ))
+        consumer = PipelineWorkerConsumer(
+            {MessageType.DELETE_REQUEST: lambda _envelope: None}, max_interrupted_handoffs=2,
+        )
+
+        with pytest.raises(RuntimeError, match="lost ownership"):
+            await consumer.run_once(broker, "DELETE_REQUEST")
+        assert broker.acked == []
+
+    @pytest.mark.asyncio
+    async def test_delete_below_handoff_limit_failure_is_retried_not_acked(self) -> None:
         def failing_delete(_envelope: MessageEnvelope) -> None:
             raise RuntimeError("storage unavailable")
 
         broker = _SingleMessageBroker(BrokerMessage(
             receipt_handle="22", payload=_delete_payload("DELETE_REQUEST"),
-            enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC), read_ct=1, handoff_count=9,
+            enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC), read_ct=1, handoff_count=1,
         ))
         consumer = PipelineWorkerConsumer(
             {MessageType.DELETE_REQUEST: failing_delete}, max_interrupted_handoffs=2,
@@ -663,3 +702,25 @@ class TestDeleteEnvelopeHandoffs:
             await consumer.run_once(broker, "PREPROCESS_REQUEST")
         assert broker.acked == []
         assert broker.retried == [("PREPROCESS_REQUEST", "23", 1)]
+
+    @pytest.mark.asyncio
+    async def test_preprocess_with_live_claim_is_retried_not_acked(self) -> None:
+        broker = _SingleMessageBroker(BrokerMessage(
+            receipt_handle="26",
+            payload={
+                "message_type": "PREPROCESS_REQUEST", "payload_version": "v2",
+                "trace_id": str(uuid4()), "attempt": 1, "video_ids": [str(uuid4())],
+                "issued_at": "2026-08-20T09:00:00Z",
+            },
+            enqueued_at=datetime(2026, 8, 20, 9, 0, tzinfo=UTC), read_ct=2, handoff_count=9,
+        ))
+        consumer = PipelineWorkerConsumer(
+            {MessageType.PREPROCESS_REQUEST: lambda _envelope: None},
+            max_interrupted_handoffs=2, envelope_failure_handler=lambda _e, _c: False,
+        )
+
+        with pytest.raises(InterruptedHandoffPending):
+            await consumer.run_once(broker, "PREPROCESS_REQUEST")
+        assert broker.acked == []
+        assert broker.quarantined == []
+        assert broker.retried == [("PREPROCESS_REQUEST", "26", 2)]

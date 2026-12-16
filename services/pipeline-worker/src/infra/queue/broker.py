@@ -20,3 +20,7 @@ class BrokerClient(Protocol):
     async def retry(self, queue_name: str, message: BrokerMessage, delay_sec: int) -> None: ...
 
     async def ack(self, queue_name: str, receipt_handle: str) -> None: ...
+
+    async def quarantine(self, queue_name: str, receipt_handle: str) -> None:
+        # Brokers without a durable receipt store fall back to a plain acknowledgement.
+        await self.ack(queue_name, receipt_handle)

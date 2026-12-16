@@ -240,11 +240,12 @@ class TestGracefulVsAbnormalShutdown:
             issued_at=datetime.now(UTC),
         )
 
-        await handlers._fail_interrupted_envelope(
+        resolved = await handlers._fail_interrupted_envelope(
             envelope,
             INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE,
         )
 
+        assert resolved is False
         assert stub_videos.failed_calls == [
             (
                 uploaded_id,
@@ -281,8 +282,11 @@ class TestGracefulVsAbnormalShutdown:
             trace_id=trace_id, attempt=1, video_ids=[video_id], issued_at=datetime.now(UTC),
         )
 
-        await handlers._fail_interrupted_envelope(envelope, INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE)
+        resolved = await handlers._fail_interrupted_envelope(
+            envelope, INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE,
+        )
 
+        assert resolved is True
         assert failed == [(video_id, "PROCESSING")]
 
 

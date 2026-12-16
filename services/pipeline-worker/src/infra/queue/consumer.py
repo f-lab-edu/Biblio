@@ -54,10 +54,15 @@ MessageHandler = Callable[
     [HandlerInput],
     Awaitable[StageHandlerResult | None] | StageHandlerResult | None,
 ]
+# Returns False when the envelope still has a live owner and must be retried later.
 EnvelopeFailureHandler = Callable[
     [MessageEnvelope, str],
-    Awaitable[None] | None,
+    Awaitable[bool | None] | bool | None,
 ]
+
+
+class InterruptedHandoffPending(RuntimeError):
+    """The interrupted envelope still has a live owner; keep the message and retry later."""
 
 
 class StageMessageClaim(Protocol):
@@ -154,15 +159,19 @@ class PipelineWorkerConsumer:
         self, broker: BrokerClient, queue_name: str, message: BrokerMessage,
     ) -> None:
         try:
-            await self._process_delivery(queue_name, message)
+            quarantine = await self._process_delivery(queue_name, message)
         except Exception:
             await broker.retry(queue_name, message, delivery_delay_seconds(message.read_ct))
             raise
-        await broker.ack(queue_name, message.receipt_handle)
+        if quarantine:
+            await broker.quarantine(queue_name, message.receipt_handle)
+        else:
+            await broker.ack(queue_name, message.receipt_handle)
 
     async def _process_delivery(
         self, queue_name: str, message: BrokerMessage,
-    ) -> None:
+    ) -> bool:
+        """Return True when the delivery must be quarantined instead of acknowledged."""
         queue_message = parse_queue_message(message.payload)
         if queue_message.message_type.value != queue_name:
             raise MessageDispatchError("Wrong message type for delivery queue")
@@ -191,29 +200,25 @@ class PipelineWorkerConsumer:
                     context,
                     state_changed_at=getattr(claim, "state_changed_at", None),
                 )
-        elif self._should_quarantine_interrupted(queue_message, message):
-            await self._fail_interrupted_envelope(queue_name, queue_message, message)
-        else:
-            await self._dispatch(queue_message, queue_message)
+            return False
+        if self._exceeds_handoff_limit(queue_message, message):
+            return await self._handle_interrupted_envelope(queue_name, queue_message, message)
+        await self._dispatch(queue_message, queue_message)
+        return False
 
-    def _should_quarantine_interrupted(
-        self, envelope: QueueMessage, message: BrokerMessage,
-    ) -> bool:
-        # Only preprocess has a durable failed state to record. Delete messages are
-        # idempotent and their DELETING state is the only record, so they keep running.
+    def _exceeds_handoff_limit(self, envelope: QueueMessage, message: BrokerMessage) -> bool:
         return (
             self._max_interrupted_handoffs is not None
             and message.handoff_count > self._max_interrupted_handoffs
             and isinstance(envelope, MessageEnvelope)
-            and envelope.is_preprocess
         )
 
-    async def _fail_interrupted_envelope(
+    async def _handle_interrupted_envelope(
         self,
         queue_name: str,
         envelope: MessageEnvelope,
         message: BrokerMessage,
-    ) -> None:
+    ) -> bool:
         logger.bind(
             trace_id=str(envelope.trace_id),
             video_id=self._target_label(envelope),
@@ -222,14 +227,23 @@ class PipelineWorkerConsumer:
             read_ct=message.read_ct,
             handoff_count=message.handoff_count,
             failure_code=INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE,
-        ).error("quarantining message after exceeding interrupted handoff limit")
-        if self._envelope_failure_handler is not None:
-            result = self._envelope_failure_handler(
-                envelope,
-                INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE,
+        ).error("stopping automatic redelivery after exceeding interrupted handoff limit")
+        if not envelope.is_preprocess:
+            # Delete requests have no failed state to record. The archived receipt and the
+            # retained handoff row are the durable record an operator requeues.
+            return True
+        if self._envelope_failure_handler is None:
+            return False
+        result = self._envelope_failure_handler(
+            envelope, INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE,
+        )
+        if inspect.isawaitable(result):
+            result = await result
+        if result is False:
+            raise InterruptedHandoffPending(
+                "Interrupted preprocess message still has a live processing claim"
             )
-            if inspect.isawaitable(result):
-                await result
+        return False
 
     async def _dispatch_stage_message(
         self,

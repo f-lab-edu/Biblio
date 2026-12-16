@@ -30,6 +30,7 @@ from src.schemas.messages import MessageType, TranscribePartMessage
 from src.services.stage_delivery import execute_stage
 from src.telemetry.performance_sampler import collect_queue_sample, run_queue_sampler
 from tests.db_safety import NonEmptyTestDatabaseError, ensure_database_is_empty
+from tools.scale_out.safety import limited_login
 
 POSTGRES_URL = os.getenv("PIPELINE_TEST_POSTGRES_URL")
 pytestmark = pytest.mark.skipif(not POSTGRES_URL, reason="PIPELINE_TEST_POSTGRES_URL is required")
@@ -137,6 +138,33 @@ async def test_slot_limit_and_immediate_reclaim_preserve_receipt_and_attempt(pos
     await waiting.ack(QUEUE, handoff.receipt_handle)
     assert await db.fetchval("SELECT count(*) FROM pgmq.a_normalize_video") == 1
     assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0
+
+
+async def test_limited_owner_claims_recovers_and_acks_a_delivery(postgres, monkeypatch):
+    db, _, _ = postgres
+    monkeypatch.setenv("SCALE_ROLE_LIMITS", "1")
+    async with limited_login(db, "owner", [QUEUE]), AsyncExitStack() as stack:
+        role, password = os.environ["SCALE_OWNER_LOGIN"].split(":", 1)
+        url = make_url(POSTGRES_URL).set(drivername="postgresql", username=role, password=password)
+        dsn = url.render_as_string(hide_password=False)
+        assert not await db.fetchval("SELECT rolsuper FROM pg_roles WHERE rolname = $1", role)
+        assert not await db.fetchval("SELECT has_table_privilege($1, 'pipeline_audio_part', 'SELECT')", role)
+
+        first = await WorkerSession.open(dsn, {QUEUE: 1}, db_budget=6, pool_size=1)
+        stack.push_async_callback(first.close)
+        receipt = await db.fetchval("SELECT pgmq.send($1, $2::jsonb)", QUEUE, '{"limited": true}')
+        [original] = await PGMQBrokerClient(first).consume(QUEUE)
+        assert original.receipt_handle == str(receipt)
+        await first.close()
+
+        second = await WorkerSession.open(dsn, {QUEUE: 1}, db_budget=6, pool_size=1)
+        stack.push_async_callback(second.close)
+        client = PGMQBrokerClient(second)
+        [recovered] = await client.consume(QUEUE)
+        assert recovered == replace(original, handoff_count=1)
+        await client.ack(QUEUE, recovered.receipt_handle)
+        assert await db.fetchval("SELECT count(*) FROM pgmq.a_normalize_video WHERE msg_id = $1", receipt) == 1
+        assert await db.fetchval("SELECT count(*) FROM pipeline_message_handoff") == 0
 
 
 async def test_owner_backend_loss_recovers_each_inflight_slot_once(postgres):
