@@ -1,8 +1,9 @@
 """0016 스키마에서 구버전이 남긴 발행 누락 행을 점검하고 안전하게 재발행하는지 실제 PGMQ로 확인한다.
 
 PGMQ_TEST_DATABASE_URL이 가리키는 *_test DB에서 새 임시 DB를 만들어 0016까지만 마이그레이션한다.
-PGMQ는 확장이 아니라 SQL로 설치되므로 *_test DB를 템플릿으로 복제해 PGMQ 함수를 가져온다(템플릿 DB에는 접속하지 않고
-기존 DB의 데이터와 스키마는 건드리지 않으며) 시험이 끝나면 임시 DB를 지운다.
+PGMQ는 확장이 아니라 SQL로 설치되므로 *_test DB를 템플릿으로 복제해 PGMQ 함수를 가져온 뒤,
+복제한 임시 DB의 public 스키마와 큐를 비워 전체 테스트 세션 중 마이그레이션된 DB에서 복제해도
+실제 0016 스키마를 처음부터 적용한다(기존 DB의 데이터와 스키마는 건드리지 않으며 시험이 끝나면 임시 DB를 지운다).
 예: PGMQ_TEST_DATABASE_URL=postgresql+asyncpg://postgres:bench@127.0.0.1:55800/biblio_pipeline_test
 """
 
@@ -27,6 +28,7 @@ from scripts.preflight_0017_delivery import (
     orphan_rows,
     republish_one,
 )
+from tests.pgmq_scratch_db import create_clean_pgmq_scratch_database, drop_scratch_database
 
 ADMIN_DATABASE_URL = os.environ.get("PGMQ_TEST_DATABASE_URL")
 LEGACY_REVISION = "0016_pipeline_failed_stages"
@@ -36,15 +38,6 @@ pytestmark = pytest.mark.skipif(
     ADMIN_DATABASE_URL is None,
     reason="PGMQ_TEST_DATABASE_URL is required for the 0016 preflight fixture.",
 )
-
-
-async def _admin_statement(url: URL, statement: str) -> None:
-    engine = create_async_engine(url, isolation_level="AUTOCOMMIT")
-    try:
-        async with engine.connect() as connection:
-            await connection.execute(text(statement))
-    finally:
-        await engine.dispose()
 
 
 async def _install_queues(url: URL) -> None:
@@ -62,12 +55,7 @@ def legacy_database_url() -> Generator[URL, None, None]:
     admin_url = make_url(ADMIN_DATABASE_URL)
     if not (admin_url.database or "").endswith("_test"):
         pytest.fail("Use a disposable *_test database")
-    database_name = f"preflight_0016_{uuid4().hex[:10]}_test"
-    legacy_url = admin_url.set(database=database_name)
-    maintenance_url = admin_url.set(database="postgres")
-    asyncio.run(_admin_statement(
-        maintenance_url, f'CREATE DATABASE "{database_name}" TEMPLATE "{admin_url.database}"'
-    ))
+    database_name, legacy_url = asyncio.run(create_clean_pgmq_scratch_database(admin_url, "preflight_0016"))
     previous = os.environ.get("DATABASE_URL")
     os.environ["DATABASE_URL"] = legacy_url.render_as_string(hide_password=False)
     try:
@@ -79,7 +67,7 @@ def legacy_database_url() -> Generator[URL, None, None]:
             os.environ.pop("DATABASE_URL", None)
         else:
             os.environ["DATABASE_URL"] = previous
-        asyncio.run(_admin_statement(maintenance_url, f'DROP DATABASE IF EXISTS "{database_name}" WITH (FORCE)'))
+        asyncio.run(drop_scratch_database(admin_url, database_name))
 
 
 @pytest_asyncio.fixture
@@ -164,6 +152,16 @@ async def _seed_legacy_state(session_factory: async_sessionmaker[AsyncSession]) 
 
 
 class TestLegacyPreflight:
+    @pytest.mark.asyncio
+    async def test_fixture_runs_on_0016_schema_before_0017_delivery_tables(self, session_factory) -> None:
+        async with session_factory() as session:
+            revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
+            legacy_schedule = await session.scalar(text("SELECT to_regclass('public.pipeline_stage_schedule')"))
+            delivery_slots = await session.scalar(text("SELECT to_regclass('public.pipeline_consumer_slot')"))
+        assert revision == LEGACY_REVISION
+        assert legacy_schedule == "pipeline_stage_schedule"
+        assert delivery_slots is None
+
     @pytest.mark.asyncio
     async def test_separates_waiting_messages_from_orphans(self, session_factory) -> None:
         ids = await _seed_legacy_state(session_factory)
