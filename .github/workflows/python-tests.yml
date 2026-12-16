@@ -42,13 +42,13 @@ jobs:
       - name: Install pipeline-worker dependencies (with bench group)
         run: |
           poetry config virtualenvs.in-project true
-          poetry install --no-interaction --with bench
+          POETRY_INSTALLER_ONLY_BINARY=:all: poetry install --no-interaction --with bench
 
       - name: Install core-api dependencies for scale_out compare tests
         working-directory: services/core-api
         run: |
           poetry config virtualenvs.in-project true
-          poetry install --no-interaction --without dev
+          POETRY_INSTALLER_ONLY_BINARY=:all: poetry install --no-interaction --without dev
 
       - name: Verify Docker
         run: docker version

@@ -38,7 +38,7 @@ jobs:
       - name: Install dependencies
         run: |
           poetry config virtualenvs.in-project true
-          poetry install --no-interaction
+          POETRY_INSTALLER_ONLY_BINARY=:all: poetry install --no-interaction
 
       - name: Verify Docker
         run: docker version
