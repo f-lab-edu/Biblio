@@ -35,7 +35,7 @@ hdrhistogram = "^0.10.8"
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = [".", "../../packages/test-support"]
 
 [tool.coverage.run]
 branch = true

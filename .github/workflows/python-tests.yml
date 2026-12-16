@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "services/pipeline-worker/**"
+      - "packages/test-support/**"
       - ".github/workflows/python-tests.yml"
   workflow_dispatch:
 
