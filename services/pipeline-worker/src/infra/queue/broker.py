@@ -9,6 +9,7 @@ class BrokerMessage:
     payload: dict
     enqueued_at: datetime
     read_ct: int
+    handoff_count: int = 0
 
 
 class BrokerClient(Protocol):
@@ -19,3 +20,7 @@ class BrokerClient(Protocol):
     async def retry(self, queue_name: str, message: BrokerMessage, delay_sec: int) -> None: ...
 
     async def ack(self, queue_name: str, receipt_handle: str) -> None: ...
+
+    async def quarantine(self, queue_name: str, receipt_handle: str) -> None:
+        # Brokers without a durable receipt store fall back to a plain acknowledgement.
+        await self.ack(queue_name, receipt_handle)

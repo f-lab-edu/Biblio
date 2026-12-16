@@ -1,7 +1,7 @@
 from typing import Any
 from uuid import UUID, uuid4
 
-from src.infra.broker import BrokerClient, BrokerPublishError, build_message
+from src.infra.broker import BrokerClient, build_message
 from src.infra.db.project_repository import ProjectRepository, ProjectWithVideoCount
 from src.middlewares.error_handler import ApiError, ConflictError, NotFoundError
 from src.models.admin_ops import Project
@@ -10,6 +10,7 @@ from src.schemas.project_dto import (
     ProjectResponse,
     ProjectUpdateRequest,
 )
+from src.services.transactional_publish import publish_video_messages_in_session
 
 
 class ProjectService:
@@ -82,25 +83,20 @@ class ProjectService:
 
         async with self._db_session_factory() as session:
             repository = ProjectRepository(session)
-            project = await repository.get_for_user(project_id, requester_user_id)
+            project = await repository.get_for_user(project_id, requester_user_id, for_update=True)
             if project is None:
                 raise NotFoundError("Project not found.")
 
-            previous_lifecycle_state = project.lifecycle_state
+            if project.lifecycle_state == "DELETING":
+                return
             await repository.mark_deleting(project)
-            previous_video_statuses = await repository.mark_videos_deleting(project_id)
-            await session.commit()
-
-        try:
-            await self._publish_project_delete(project_id, trace_id=trace_id)
-        except ApiError:
-            await self._restore_project_lifecycle_state(
-                project_id,
-                requester_user_id=requester_user_id,
-                lifecycle_state=previous_lifecycle_state,
-                video_statuses=previous_video_statuses,
+            await repository.mark_videos_deleting(project_id)
+            await publish_video_messages_in_session(
+                session,
+                self._broker_client,
+                [build_message("PROJECT_DELETE_REQUEST", project_id=project_id, trace_id=trace_id)],
             )
-            raise
+            await session.commit()
 
     def _ensure_db_session_factory(self) -> None:
         if self._db_session_factory is None:
@@ -109,34 +105,6 @@ class ProjectService:
     def _ensure_broker_client(self) -> None:
         if self._broker_client is None:
             raise ApiError("Broker client is not configured.")
-
-    async def _publish_project_delete(self, project_id: UUID, *, trace_id: UUID) -> None:
-        message = build_message(
-            "PROJECT_DELETE_REQUEST",
-            project_id=project_id,
-            trace_id=trace_id,
-        )
-        try:
-            await self._broker_client.publish_with_retry(message)
-        except BrokerPublishError as exc:
-            raise ApiError("Message broker publish failed after retries.") from exc
-    
-    # 삭제에는 실패했는데 프로젝트만 삭제 중으로 표시되는 불일치를 막는 롤백 함수
-    async def _restore_project_lifecycle_state(
-        self,
-        project_id: UUID,
-        *,
-        requester_user_id: UUID,
-        lifecycle_state: str,
-        video_statuses: dict[UUID, str],
-    ) -> None:
-        async with self._db_session_factory() as session:
-            repository = ProjectRepository(session)
-            project = await repository.get_for_user(project_id, requester_user_id)
-            if project is not None:
-                project.lifecycle_state = lifecycle_state
-            await repository.restore_video_statuses(video_statuses)
-            await session.commit()
 
     @staticmethod
     def _to_response(project: ProjectWithVideoCount) -> ProjectResponse:

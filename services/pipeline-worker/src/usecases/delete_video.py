@@ -8,6 +8,8 @@ from src.infra.db.pipeline_work_repository import PipelineWorkRepository
 from src.infra.db.video_repository import VideoRecord, VideoRepository
 from src.infra.storage.client import StorageClient
 
+STORAGE_LIST_CONCURRENCY = 4
+
 
 @dataclass(slots=True)
 class DeleteVideoResult:
@@ -55,14 +57,7 @@ class DeleteVideoUseCase:
             raise DeletionDeferred("Video processing cleanup is still active")
         await self._wait_for_pipeline_work(found_video_ids)
         artifact_paths = await self._artifact_repository.list_storage_paths(found_video_ids)
-        pipeline_paths = await asyncio.gather(
-            *(
-                self._storage_client.list_objects(
-                    f"artifacts/{video_id}/pipeline-runs/"
-                )
-                for video_id in found_video_ids
-            )
-        )
+        pipeline_paths = await self._list_pipeline_paths(found_video_ids)
         storage_paths = self._storage_paths_for(
             deletable_videos,
             artifact_paths,
@@ -77,6 +72,18 @@ class DeleteVideoUseCase:
             deleted_count=len(deletable_videos),
             duplicate_count=len(unique_video_ids) - len(deletable_videos),
         )
+
+    async def _list_pipeline_paths(self, video_ids: Sequence[UUID | str]) -> list[list[str]]:
+        paths = []
+        for start in range(0, len(video_ids), STORAGE_LIST_CONCURRENCY):
+            group = video_ids[start:start + STORAGE_LIST_CONCURRENCY]
+            async with asyncio.TaskGroup() as tasks:
+                lookups = [
+                    tasks.create_task(self._storage_client.list_objects(f"artifacts/{video_id}/pipeline-runs/"))
+                    for video_id in group
+                ]
+            paths.extend(lookup.result() for lookup in lookups)
+        return paths
 
     async def _wait_for_pipeline_work(
         self,

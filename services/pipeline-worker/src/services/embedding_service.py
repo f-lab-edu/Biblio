@@ -86,10 +86,12 @@ class EmbeddingBatchService:
         repository: EmbeddingRepository,
         embedding: EmbeddingAdapter,
         max_delivery_attempts: int,
+        max_interrupted_handoffs: int | None = None,
     ) -> None:
         self._repository = repository
         self._embedding = embedding
         self._max_delivery_attempts = max_delivery_attempts
+        self._max_interrupted_handoffs = max_interrupted_handoffs
 
     async def execute(self, context: StageDispatchContext) -> StageHandlerResult:
         message = context.message
@@ -98,6 +100,7 @@ class EmbeddingBatchService:
         return await execute_stage(
             context,
             max_delivery_attempts=self._max_delivery_attempts,
+            max_interrupted_handoffs=self._max_interrupted_handoffs,
             execute=lambda: self._execute(context, message),
             fail=self._repository.fail,
         )

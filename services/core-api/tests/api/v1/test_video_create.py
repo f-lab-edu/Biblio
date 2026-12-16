@@ -205,3 +205,62 @@ async def test_post_project_videos_rejects_deleting_project(
 
     assert response.status_code == 409
     assert response.json()["code"] == "CONFLICT"
+
+
+@pytest.mark.asyncio
+async def test_batch_keeps_video_order_and_unique_queue_receipts(app_context, api_client):
+    user_id = uuid4()
+    headers = auth_headers(create_token(app_context.settings.jwt_secret_key, str(user_id)))
+    videos = [
+        {"title": f"External {i}", "category": "IT", "input_type": "EXTERNAL_URL",
+         "source_url": f"https://youtu.be/video-{i}"}
+        for i in range(3)
+    ]
+    response = await api_client.post("/api/v1/videos/batch", headers=headers, json={"videos": videos})
+    assert response.status_code == 202
+    receipts = response.json()["videos"]
+    messages = app_context.app.state.container.broker_client.published_messages
+    assert len(messages) == len(receipts) == 3
+    assert len({receipt["trace_id"] for receipt in receipts}) == 3
+    async with app_context.session_factory() as session:
+        repo = VideoRepository(session)
+        for i, (message, receipt) in enumerate(zip(messages, receipts, strict=True)):
+            assert message["video_ids"] == [receipt["video_id"]]
+            assert message["trace_id"] == receipt["trace_id"]
+            stored = await repo.get_by_id_for_user(UUID(receipt["video_id"]), user_id)
+            assert stored.title == videos[i]["title"]
+
+
+@pytest.mark.asyncio
+async def test_batch_rejects_invalid_or_oversized_input_without_publishing(app_context, api_client):
+    headers = auth_headers(create_token(app_context.settings.jwt_secret_key, str(uuid4())))
+    item = {"title": "test", "category": "IT", "input_type": "EXTERNAL_URL",
+            "source_url": "https://youtu.be/example"}
+    for videos in [
+        [], [item, {**item, "source_url": "https://example.com"}],
+        [item, {**item, "title": "invalid\x00title"}], [item] * 257,
+    ]:
+        response = await api_client.post("/api/v1/videos/batch", headers=headers, json={"videos": videos})
+        assert response.status_code == 400
+    assert not app_context.app.state.container.broker_client.published_messages
+
+
+@pytest.mark.asyncio
+async def test_batch_applies_project_admission_to_every_item(app_context, api_client):
+    user_id = uuid4()
+    project_id = uuid4()
+    async with app_context.session_factory.begin() as session:
+        session.add(Project(id=project_id, user_id=user_id, title="Busy", search_serving_state="ROLLBACK_EXCLUDED"))
+    trace_id = str(uuid4())
+    headers = {**auth_headers(create_token(app_context.settings.jwt_secret_key, str(user_id))),
+               "X-Trace-Id": trace_id}
+    item = {"title": "test", "category": "IT", "input_type": "EXTERNAL_URL",
+            "source_url": "https://youtu.be/example"}
+    response = await api_client.post(
+        "/api/v1/videos/batch", headers=headers, json={"videos": [item, item], "project_id": str(project_id)},
+    )
+    assert response.status_code == 409
+    assert response.headers["X-Trace-Id"] == trace_id
+    assert not app_context.app.state.container.broker_client.published_messages
+    async with app_context.session_factory() as session:
+        assert not (await VideoRepository(session).list_for_user(user_id)).items

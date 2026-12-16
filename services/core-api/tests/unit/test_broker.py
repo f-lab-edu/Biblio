@@ -230,7 +230,8 @@ async def test_publish_with_retry_raises_after_exhausting_attempts() -> None:
     assert broker.published_messages == []
 
 
-def test_build_broker_client_converts_asyncpg_sqlalchemy_dsn_for_pgmq() -> None:
+def test_build_broker_client_reuses_the_application_pool() -> None:
+    from src.core.dependencies import DependencyContainer
     settings = Settings(
         GCP_PROJECT_ID="test-project",
         GCS_VIDEO_BUCKET_NAME="test-bucket",
@@ -239,7 +240,8 @@ def test_build_broker_client_converts_asyncpg_sqlalchemy_dsn_for_pgmq() -> None:
         BROKER_TYPE="pgmq",
     )
 
-    broker = _build_broker_client(settings)
+    factory = object()
+    broker = _build_broker_client(DependencyContainer(settings=settings, db_session_factory=factory))
 
     assert isinstance(broker, PGMQBrokerClient)
-    assert broker._dsn == "postgresql://user:pass@localhost:5432/app"
+    assert broker._session_factory is factory

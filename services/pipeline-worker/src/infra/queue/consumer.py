@@ -8,7 +8,11 @@ from typing import Any, Literal, Protocol
 
 from loguru import logger
 
-from src.infra.ai.retry_policy import delivery_delay_seconds, stage_failure_code
+from src.infra.ai.retry_policy import (
+    INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE,
+    delivery_delay_seconds,
+    stage_failure_code,
+)
 from src.infra.queue.broker import BrokerClient, BrokerMessage
 from src.schemas.messages import (
     MessageEnvelope,
@@ -19,6 +23,7 @@ from src.schemas.messages import (
     parse_queue_message,
 )
 from src.telemetry.pipeline_events import (
+    PipelineWorkLogContext,
     emit_pipeline_work_event,
     work_log_context_from_message,
 )
@@ -33,6 +38,7 @@ class StageDispatchContext:
     queue_name: str
     started_at: datetime
     queue_wait_ms: float
+    handoff_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +54,15 @@ MessageHandler = Callable[
     [HandlerInput],
     Awaitable[StageHandlerResult | None] | StageHandlerResult | None,
 ]
+# Returns False when the envelope still has a live owner and must be retried later.
+EnvelopeFailureHandler = Callable[
+    [MessageEnvelope, str],
+    Awaitable[bool | None] | bool | None,
+]
+
+
+class InterruptedHandoffPending(RuntimeError):
+    """The interrupted envelope still has a live owner; keep the message and retry later."""
 
 
 class StageMessageClaim(Protocol):
@@ -62,6 +77,8 @@ class StageMessageClaimer(Protocol):
         message: StageMessage,
         message_id: int,
     ) -> StageMessageClaim: ...
+
+    async def cancel_if_deleting(self, message: StageMessage, message_id: int) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,9 +98,13 @@ class PipelineWorkerConsumer:
         handlers: dict[MessageType, MessageHandler],
         *,
         stage_message_claimer: StageMessageClaimer | None = None,
+        max_interrupted_handoffs: int | None = None,
+        envelope_failure_handler: EnvelopeFailureHandler | None = None,
     ) -> None:
         self._handlers = handlers.copy()
         self._stage_message_claimer = stage_message_claimer
+        self._max_interrupted_handoffs = max_interrupted_handoffs
+        self._envelope_failure_handler = envelope_failure_handler
 
     async def consume(
         self,
@@ -131,8 +152,29 @@ class PipelineWorkerConsumer:
         if not messages:
             return False
 
-        message = messages[0]
+        await self._deliver(broker, queue_name, messages[0])
+        return True
+
+    async def _deliver(
+        self, broker: BrokerClient, queue_name: str, message: BrokerMessage,
+    ) -> None:
+        try:
+            quarantine = await self._process_delivery(queue_name, message)
+        except Exception:
+            await broker.retry(queue_name, message, delivery_delay_seconds(message.read_ct))
+            raise
+        if quarantine:
+            await broker.quarantine(queue_name, message.receipt_handle)
+        else:
+            await broker.ack(queue_name, message.receipt_handle)
+
+    async def _process_delivery(
+        self, queue_name: str, message: BrokerMessage,
+    ) -> bool:
+        """Return True when the delivery must be quarantined instead of acknowledged."""
         queue_message = parse_queue_message(message.payload)
+        if queue_message.message_type.value != queue_name:
+            raise MessageDispatchError("Wrong message type for delivery queue")
         started_at = datetime.now(UTC)
         self._log_dispatch_started(
             envelope=queue_message,
@@ -149,22 +191,59 @@ class PipelineWorkerConsumer:
                 queue_name=queue_name,
                 started_at=started_at,
                 queue_wait_ms=queue_wait_ms,
+                handoff_count=message.handoff_count,
             )
-            try:
-                claim = await self._claim_stage_message(context)
-                if claim.should_execute:
-                    await self._dispatch_stage_message(
-                        queue_message,
-                        context,
-                        state_changed_at=getattr(claim, "state_changed_at", None),
-                    )
-            except Exception:
-                await broker.retry(queue_name, message, delivery_delay_seconds(message.read_ct))
-                raise
-        else:
-            await self._dispatch(queue_message, queue_message)
-        await broker.ack(queue_name, message.receipt_handle)
-        return True
+            claim = await self._claim_stage_message(context)
+            if claim.should_execute:
+                await self._dispatch_stage_message(
+                    queue_message,
+                    context,
+                    state_changed_at=getattr(claim, "state_changed_at", None),
+                )
+            return False
+        if self._exceeds_handoff_limit(queue_message, message):
+            return await self._handle_interrupted_envelope(queue_name, queue_message, message)
+        await self._dispatch(queue_message, queue_message)
+        return False
+
+    def _exceeds_handoff_limit(self, envelope: QueueMessage, message: BrokerMessage) -> bool:
+        return (
+            self._max_interrupted_handoffs is not None
+            and message.handoff_count > self._max_interrupted_handoffs
+            and isinstance(envelope, MessageEnvelope)
+        )
+
+    async def _handle_interrupted_envelope(
+        self,
+        queue_name: str,
+        envelope: MessageEnvelope,
+        message: BrokerMessage,
+    ) -> bool:
+        logger.bind(
+            trace_id=str(envelope.trace_id),
+            video_id=self._target_label(envelope),
+            queue_name=queue_name,
+            message_id=message.receipt_handle,
+            read_ct=message.read_ct,
+            handoff_count=message.handoff_count,
+            failure_code=INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE,
+        ).error("stopping automatic redelivery after exceeding interrupted handoff limit")
+        if not envelope.is_preprocess:
+            # Delete requests have no failed state to record. The archived receipt and the
+            # retained handoff row are the durable record an operator requeues.
+            return True
+        if self._envelope_failure_handler is None:
+            return False
+        result = self._envelope_failure_handler(
+            envelope, INTERRUPTED_HANDOFF_LIMIT_EXCEEDED_CODE,
+        )
+        if inspect.isawaitable(result):
+            result = await result
+        if result is False:
+            raise InterruptedHandoffPending(
+                "Interrupted preprocess message still has a live processing claim"
+            )
+        return False
 
     async def _dispatch_stage_message(
         self,
@@ -187,6 +266,8 @@ class PipelineWorkerConsumer:
         execution_started_at = perf_counter()
         try:
             result = await self._dispatch(message, context)
+            if result and result.outcome == "SKIPPED" and self._stage_message_claimer is not None:
+                await self._stage_message_claimer.cancel_if_deleting(message, context.message_id)
         except Exception as error:
             emit_pipeline_work_event(
                 "pipeline.work.retryable_failed",
@@ -198,6 +279,14 @@ class PipelineWorkerConsumer:
             )
             raise
         execution_ms = (perf_counter() - execution_started_at) * 1000
+        self._log_stage_outcome(work_context, result, execution_ms)
+
+    @staticmethod
+    def _log_stage_outcome(
+        work_context: PipelineWorkLogContext,
+        result: StageHandlerResult | None,
+        execution_ms: float,
+    ) -> None:
         if result is None or result.outcome == "SUCCEEDED":
             emit_pipeline_work_event(
                 "pipeline.work.succeeded",
@@ -262,32 +351,52 @@ class PipelineWorkerConsumer:
         broker: BrokerClient,
         queue_names: list[str],
         *,
+        concurrency: int = 1,
         poll_interval_sec: float = 1.0,
         stop_event: asyncio.Event | None = None,
     ) -> None:
-        """Long-running consumer loop. Polls queues and sleeps when idle.
-
-        Exits cleanly on asyncio.CancelledError (e.g. SIGINT via asyncio.run).
-        """
+        """One poller per queue, with no prefetch beyond available local capacity."""
         shutdown = stop_event or asyncio.Event()
-        while not shutdown.is_set():
-            processed_any = False
-            for queue_name in queue_names:
-                if shutdown.is_set():
-                    break
-                try:
-                    if await self.run_once(broker, queue_name):
-                        processed_any = True
-                except Exception:
-                    logger.exception("error processing message from {}", queue_name)
-            if not processed_any:
-                try:
-                    await asyncio.wait_for(
-                        shutdown.wait(),
-                        timeout=poll_interval_sec,
-                    )
-                except TimeoutError:
-                    continue
+        places = asyncio.Semaphore(concurrency)
+
+        def check_delivery_cancellation(queue_name: str, error: asyncio.CancelledError) -> None:
+            if not shutdown.is_set():
+                # A cancelled child alone would leave a live session holding an invisible delivery.
+                raise RuntimeError(f"Delivery cancelled on {queue_name}") from error
+
+        async def execute(queue_name: str, message: BrokerMessage) -> None:
+            try:
+                await self._deliver(broker, queue_name, message)
+            except asyncio.CancelledError as error:
+                check_delivery_cancellation(queue_name, error)
+                raise
+            except Exception:
+                logger.exception("error processing message from {}", queue_name)
+            finally:
+                places.release()
+
+        async def poll(tasks: asyncio.TaskGroup) -> None:
+            while not shutdown.is_set():
+                processed = False
+                for queue_name in queue_names:
+                    await places.acquire()
+                    if shutdown.is_set():
+                        places.release()
+                        return
+                    messages = await broker.consume(queue_name, limit=1)
+                    if messages:
+                        tasks.create_task(execute(queue_name, messages[0]))
+                        processed = True
+                    else:
+                        places.release()
+                if not processed:
+                    try:
+                        await asyncio.wait_for(shutdown.wait(), timeout=poll_interval_sec)
+                    except TimeoutError:
+                        pass
+
+        async with asyncio.TaskGroup() as tasks:
+            await poll(tasks)
 
     def _log_dispatch_started(
         self,
@@ -305,15 +414,17 @@ class PipelineWorkerConsumer:
             video_id=self._target_label(envelope),
             attempt=envelope.attempt,
             read_ct=message.read_ct,
+            handoff_count=message.handoff_count,
             queue_wait_ms=queue_wait_ms,
             issued_at=envelope.issued_at.astimezone(UTC).isoformat(),
             enqueued_at=message.enqueued_at.astimezone(UTC).isoformat(),
             started_at=started_at.astimezone(UTC).isoformat(),
         ).info(
-            "queue.message.started queue_wait_ms={} attempt={} read_ct={}",
+            "queue.message.started queue_wait_ms={} attempt={} read_ct={} handoff_count={}",
             queue_wait_ms,
             envelope.attempt,
             message.read_ct,
+            message.handoff_count,
         )
 
     @staticmethod

@@ -264,24 +264,15 @@ class _FakeRepository:
         self.parts.append(part)
         return True
 
-    async def save_frame_candidate(
-        self,
-        *,
-        frame_index: int,
-        timestamp_ms: int,
-        frame_gcs_path: str,
-        **_kwargs,
-    ) -> bool:
-        self.frames.append((frame_index, timestamp_ms, frame_gcs_path))
-        return True
-
     async def complete_normalization(
         self,
         *,
         total_part_count: int,
         total_frame_count: int,
+        frames,
         **_kwargs,
     ) -> bool:
+        self.frames.extend((f.frame_index, f.timestamp_ms, f.storage_path) for f in frames)
         self.completed_counts.append(total_part_count)
         self.completed_frame_counts.append(total_frame_count)
         return True
@@ -403,13 +394,14 @@ class TestNormalizationService:
         )
         media = _FakeMedia(duration_ms=60_000)
 
-        await _service(
+        result = await _service(
             media=media,
             storage=storage,
             repository=repository,
             workdir=tmp_path,
         ).execute(message)
 
+        assert result.outcome == "SKIPPED"
         assert media.part_ranges == []
         assert media.frame_offsets == []
         assert set(storage.objects) == {source_path}

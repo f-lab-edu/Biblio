@@ -25,8 +25,11 @@ from src.infra.db.models import (
 )
 from src.infra.db.pipeline_work_repository import PipelineWorkRepository
 from src.infra.db.release_repository import EmbeddingTarget
+from src.infra.db.stage_publisher import StagePublisher, TransactionBoundPublisher
 from src.infra.storage.client import StorageClient
+from src.schemas.messages import AssembleChunksMessage
 from src.services.chunking_service import SentenceFragment
+from src.services.pipeline_errors import InvalidStageInput
 from src.services.transcript_assembly_service import (
     AssemblyPart,
     AssemblyProgress,
@@ -81,6 +84,7 @@ class TranscriptAssemblyCoordinator:
         service: TranscriptAssemblyService,
         target_provider: IngestTargetProvider,
         fallback_embedding_model_version: str,
+        publisher: TransactionBoundPublisher,
         max_attempts: int = 3,
     ) -> None:
         self._session_factory = session_factory
@@ -89,38 +93,7 @@ class TranscriptAssemblyCoordinator:
         self._target_provider = target_provider
         self._fallback_embedding_model_version = fallback_embedding_model_version
         self._max_attempts = max_attempts
-
-    async def recover_pending(self, trace_id: UUID) -> int:
-        # 마지막 조각 또는 정규화 커밋 직후 프로세스가 종료되면 조립을 다시 호출할 메시지가 없다.
-        query = (
-            select(PipelineRunModel.id)
-            .join(VideoModel, VideoModel.id == PipelineRunModel.video_id)
-            .join(
-                PipelineAudioPartModel,
-                (PipelineAudioPartModel.pipeline_run_id == PipelineRunModel.id)
-                & (PipelineAudioPartModel.part_index == PipelineRunModel.next_part_index),
-            )
-            .where(
-                PipelineRunModel.is_active.is_(True),
-                PipelineRunModel.normalization_completed.is_(True),
-                PipelineRunModel.assembly_completed.is_(False),
-                VideoModel.status != "DELETING",
-                PipelineAudioPartModel.status == "COMPLETED",
-                PipelineAudioPartModel.result_ref.is_not(None),
-            )
-        )
-        async with self._session_factory() as session:
-            run_ids = (await session.scalars(query)).all()
-        recovered = 0
-        for run_id in run_ids:
-            try:
-                decision = await self.advance(pipeline_run_id=run_id, trace_id=trace_id)
-                recovered += int(decision.advanced)
-            except Exception:
-                logger.bind(pipeline_run_id=str(run_id), trace_id=str(trace_id)).exception(
-                    "assembly.recovery.failed"
-                )
-        return recovered
+        self._stages = StagePublisher(publisher)
 
     async def advance(
         self,
@@ -180,7 +153,7 @@ class TranscriptAssemblyCoordinator:
                     AssemblyDecision(False, "inactive_or_no_contiguous_parts")
                 )
             try:
-                decision = await self._apply_snapshot(snapshot, work_id)
+                decision = await self._apply_snapshot(snapshot, work_id, trace_id)
             except Exception as error:
                 logger.bind(
                     pipeline_run_id=str(pipeline_run_id), trace_id=str(trace_id),
@@ -192,6 +165,37 @@ class TranscriptAssemblyCoordinator:
                 decision = await self._fail_snapshot(snapshot, trace_id, stage_failure_code(error))
             return AssemblyAttempt(decision, (snapshot.next_part_index, snapshot.next_chunk_index))
         raise ValueError("Assembly max_attempts must be positive")
+
+    async def fail(
+        self,
+        message: AssembleChunksMessage,
+        *,
+        message_id: int,
+        failure_code: str,
+    ) -> bool:
+        del message_id
+        async with self._session_factory.begin() as session:
+            video = await session.get(VideoModel, message.video_id, with_for_update=True)
+            run = await session.get(PipelineRunModel, message.pipeline_run_id, with_for_update=True)
+            if (
+                video is None
+                or video.status == "DELETING"
+                or run is None
+                or run.video_id != message.video_id
+                or not run.is_active
+                or run.assembly_completed
+                or not run.normalization_completed
+            ):
+                return False
+            await PipelineWorkRepository.fail_run(
+                session,
+                video,
+                run,
+                stage="ASSEMBLE_CHUNKS",
+                failure_code=failure_code,
+                trace_id=message.trace_id,
+            )
+        return True
 
     async def _fail_snapshot(
         self, snapshot: AssemblySnapshot, trace_id: UUID, failure_code: str,
@@ -209,7 +213,7 @@ class TranscriptAssemblyCoordinator:
         return AssemblyDecision(False, "failed")
 
     async def _apply_snapshot(
-        self, snapshot: AssemblySnapshot, work_id: UUID,
+        self, snapshot: AssemblySnapshot, work_id: UUID, trace_id: UUID,
     ) -> AssemblyDecision:
         artifacts = await self._load_artifacts(snapshot.ready_parts)
         progress = self._service.advance(
@@ -222,10 +226,12 @@ class TranscriptAssemblyCoordinator:
             chunk_buffer=snapshot.chunk_buffer,
             final_flush=snapshot.final_flush,
         )
+        if progress.completed and progress.next_chunk_index == 0:
+            raise InvalidStageInput("Completed transcript produced no chunks")
         target = await self._target_provider.get_online_ingest_target(
             fallback_model_version=self._fallback_embedding_model_version,
         )
-        return await self._persist(snapshot, progress, target, work_id)
+        return await self._persist(snapshot, progress, target, work_id, trace_id)
 
     async def _load_snapshot(self, pipeline_run_id: UUID) -> AssemblySnapshot | None:
         async with self._session_factory() as session:
@@ -308,6 +314,7 @@ class TranscriptAssemblyCoordinator:
         progress: AssemblyProgress,
         target: EmbeddingTarget,
         work_id: UUID,
+        trace_id: UUID,
     ) -> AssemblyDecision:
         transaction_started_at = perf_counter()
         async with self._session_factory() as session:
@@ -324,6 +331,8 @@ class TranscriptAssemblyCoordinator:
                     return AssemblyDecision(False, "part_identity_changed")
                 assert run is not None
                 await self._write_progress(session, run, snapshot, progress, target)
+                if progress.completed:
+                    await self._stages.enrich(session, run, trace_id)
         logger.bind(
             log_schema_version=2,
             event_name="db.transaction.succeeded",
@@ -401,6 +410,8 @@ class TranscriptAssemblyCoordinator:
                 )
             ).all()
         )
+        if snapshot.final_flush and not candidates:
+            raise InvalidStageInput("Completed normalization produced no frames")
         now = await session.scalar(select(func.now()))
         for chunk in progress.chunks:
             frame_ref = self._select_frame_ref(candidates, chunk.start_ms, chunk.end_ms)

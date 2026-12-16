@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.infra.db.embedding_repository import lock_batch_videos
 from src.infra.db.models import (
     PipelineAudioPartModel,
     PipelineChunkWorkModel,
@@ -14,8 +15,8 @@ from src.infra.db.models import (
     PipelineRunModel,
     VideoModel,
 )
-from src.infra.db.pipeline_dispatch_unit_of_work import acquire_stage_lock
 from src.schemas.messages import (
+    AssembleChunksMessage,
     EmbedBatchMessage,
     EnrichChunkMessage,
     NormalizeVideoMessage,
@@ -43,43 +44,50 @@ class SqlAlchemyStageMessageClaimer:
         message: StageMessage,
         message_id: int,
     ) -> StageMessageDecision:
-        async with self._session_factory() as session:
-            async with session.begin():
-                if isinstance(message, NormalizeVideoMessage):
-                    return await self._claim_normalization(
-                        session,
-                        message,
-                        message_id,
-                    )
-                if isinstance(message, TranscribePartMessage):
-                    return await self._claim_transcription(
-                        session,
-                        message,
-                        message_id,
-                    )
-                if isinstance(message, EnrichChunkMessage):
-                    return await self._claim_enrichment(
-                        session,
-                        message,
-                        message_id,
-                    )
-                if isinstance(message, EmbedBatchMessage):
-                    return await self._claim_embedding_batch(
-                        session,
-                        message,
-                        message_id,
-                    )
-        raise TypeError(f"Unsupported stage message: {type(message).__name__}")
+        async with self._session_factory.begin() as session:
+            if isinstance(message, EmbedBatchMessage):
+                return await self._claim_embedding_batch(session, message, message_id)
+            if isinstance(message, AssembleChunksMessage):
+                run = await session.get(PipelineRunModel, message.pipeline_run_id)
+                if run is None or run.video_id != message.video_id or not run.is_active:
+                    return StageMessageDecision(False, "inactive_pipeline_run")
+                if run.assembly_completed or not run.normalization_completed:
+                    return StageMessageDecision(False, "assembly_not_pending")
+                return StageMessageDecision(True, "executable")
+            status = await self._lock_video_status(session, message.video_id)
+            return await self._inspect_video_work(session, message, message_id, status)
+
+    async def cancel_if_deleting(self, message: StageMessage, message_id: int) -> None:
+        """Close a skipped delivery if deletion started after it was claimed."""
+        if isinstance(message, (EmbedBatchMessage, AssembleChunksMessage)):
+            return
+        async with self._session_factory.begin() as session:
+            status = await self._lock_video_status(session, message.video_id)
+            if status == "DELETING":
+                await self._inspect_video_work(session, message, message_id, status)
+
+    async def _inspect_video_work(
+        self,
+        session: AsyncSession,
+        message: NormalizeVideoMessage | TranscribePartMessage | EnrichChunkMessage,
+        message_id: int,
+        status: str | None,
+    ) -> StageMessageDecision:
+        if status is None:
+            return StageMessageDecision(False, "video_not_found")
+        if isinstance(message, NormalizeVideoMessage):
+            return await self._claim_normalization(session, message, message_id, status)
+        if isinstance(message, TranscribePartMessage):
+            return await self._claim_transcription(session, message, message_id, status)
+        return await self._claim_enrichment(session, message, message_id, status)
 
     async def _claim_normalization(
         self,
         session: AsyncSession,
         message: NormalizeVideoMessage,
         message_id: int,
+        video_status: str,
     ) -> StageMessageDecision:
-        video_status = await self._lock_video_status(session, message.video_id)
-        if video_status is None:
-            return StageMessageDecision(False, "video_not_found")
         run = await session.get(
             PipelineRunModel,
             message.pipeline_run_id,
@@ -94,7 +102,8 @@ class SqlAlchemyStageMessageClaimer:
         if run.normalization_status not in EXECUTABLE_STATUSES:
             return StageMessageDecision(False, "terminal_or_not_dispatched")
         if video_status == "DELETING":
-            self._cancel_normalization(run)
+            run.normalization_status = "CANCELLED"
+            run.normalization_cancelled_at = func.now()
             return StageMessageDecision(False, "video_deleting")
         if run.normalization_status == "DISPATCHED":
             started_at = await session.scalar(select(func.now()))
@@ -109,10 +118,8 @@ class SqlAlchemyStageMessageClaimer:
         session: AsyncSession,
         message: TranscribePartMessage,
         message_id: int,
+        video_status: str,
     ) -> StageMessageDecision:
-        video_status = await self._lock_video_status(session, message.video_id)
-        if video_status is None:
-            return StageMessageDecision(False, "video_not_found")
         run = await self._load_active_run(session, message.pipeline_run_id)
         if run is None or run.video_id != message.video_id:
             return StageMessageDecision(False, "inactive_pipeline_run")
@@ -128,7 +135,8 @@ class SqlAlchemyStageMessageClaimer:
         if part.status not in EXECUTABLE_STATUSES:
             return StageMessageDecision(False, "terminal_or_not_dispatched")
         if video_status == "DELETING":
-            self._cancel_audio_part(part)
+            part.status = "CANCELLED"
+            part.cancelled_at = func.now()
             return StageMessageDecision(False, "video_deleting")
         if part.status == "DISPATCHED":
             started_at = await session.scalar(select(func.now()))
@@ -143,10 +151,8 @@ class SqlAlchemyStageMessageClaimer:
         session: AsyncSession,
         message: EnrichChunkMessage,
         message_id: int,
+        video_status: str,
     ) -> StageMessageDecision:
-        video_status = await self._lock_video_status(session, message.video_id)
-        if video_status is None:
-            return StageMessageDecision(False, "video_not_found")
         run = await self._load_active_run(session, message.pipeline_run_id)
         if run is None or run.video_id != message.video_id:
             return StageMessageDecision(False, "inactive_pipeline_run")
@@ -162,7 +168,8 @@ class SqlAlchemyStageMessageClaimer:
         if chunk.enrichment_status not in EXECUTABLE_STATUSES:
             return StageMessageDecision(False, "terminal_or_not_dispatched")
         if video_status == "DELETING":
-            self._cancel_enrichment(chunk)
+            chunk.enrichment_status = "CANCELLED"
+            chunk.enrichment_cancelled_at = func.now()
             return StageMessageDecision(False, "video_deleting")
         if chunk.enrichment_status == "DISPATCHED":
             started_at = await session.scalar(select(func.now()))
@@ -178,54 +185,17 @@ class SqlAlchemyStageMessageClaimer:
         message: EmbedBatchMessage,
         message_id: int,
     ) -> StageMessageDecision:
-        await acquire_stage_lock(session, "EMBED_BATCH")
-        video_rows = (
-            await session.execute(
-                select(VideoModel.id, VideoModel.status)
-                .where(
-                    VideoModel.id.in_(
-                        select(PipelineRunModel.video_id)
-                        .join(
-                            PipelineChunkWorkModel,
-                            PipelineChunkWorkModel.pipeline_run_id
-                            == PipelineRunModel.id,
-                        )
-                        .where(
-                            PipelineChunkWorkModel.embedding_batch_id
-                            == message.batch_id
-                        )
-                    )
-                )
-                .order_by(VideoModel.id)
-                .with_for_update()
-            )
-        ).all()
-        if not video_rows:
+        videos = await lock_batch_videos(session, message.batch_id)
+        if not videos:
             return StageMessageDecision(False, "work_not_found")
-
-        run_rows = (
-            await session.execute(
-                select(
-                    PipelineRunModel.id,
-                    PipelineRunModel.is_active,
-                    PipelineRunModel.video_id,
-                )
-                .join(
-                    PipelineChunkWorkModel,
-                    PipelineChunkWorkModel.pipeline_run_id == PipelineRunModel.id,
-                )
-                .where(
-                    PipelineChunkWorkModel.embedding_batch_id == message.batch_id
-                )
-                .order_by(PipelineRunModel.id)
-                .with_for_update()
-            )
-        ).all()
-        batch = await session.get(
-            PipelineEmbeddingBatchModel,
-            message.batch_id,
-            with_for_update=True,
-        )
+        run_rows = (await session.execute(
+            select(PipelineRunModel.id, PipelineRunModel.is_active, PipelineRunModel.video_id)
+            .join(PipelineChunkWorkModel, PipelineChunkWorkModel.pipeline_run_id == PipelineRunModel.id)
+            .where(PipelineChunkWorkModel.embedding_batch_id == message.batch_id)
+            .order_by(PipelineRunModel.id)
+            .with_for_update(of=PipelineRunModel)
+        )).all()
+        batch = await session.get(PipelineEmbeddingBatchModel, message.batch_id, with_for_update=True)
         if batch is None:
             return StageMessageDecision(False, "work_not_found")
         if batch.message_id != message_id:
@@ -233,15 +203,8 @@ class SqlAlchemyStageMessageClaimer:
         if batch.status not in EXECUTABLE_STATUSES:
             return StageMessageDecision(False, "terminal_or_not_dispatched")
 
-        executable_run_ids, excluded_run_ids = self._partition_embedding_runs(
-            video_rows,
-            run_rows,
-        )
-        await self._cancel_excluded_embedding_work(
-            session,
-            batch.batch_id,
-            excluded_run_ids,
-        )
+        executable_run_ids, excluded = self._partition_embedding_runs(videos, run_rows)
+        await self._cancel_excluded_embedding_work(session, batch.batch_id, excluded)
         if not executable_run_ids:
             batch.status = "CANCELLED"
             batch.cancelled_at = func.now()
@@ -268,10 +231,9 @@ class SqlAlchemyStageMessageClaimer:
 
     @staticmethod
     def _partition_embedding_runs(
-        video_rows,
+        video_statuses: dict[UUID, str],
         run_rows,
     ) -> tuple[set[UUID], set[UUID]]:
-        video_statuses = dict(video_rows)
         executable_run_ids = {
             run_id
             for run_id, is_active, video_id in run_rows
@@ -328,21 +290,3 @@ class SqlAlchemyStageMessageClaimer:
             .where(VideoModel.id == video_id)
             .with_for_update()
         )
-
-    @staticmethod
-    def _cancel_normalization(run: PipelineRunModel) -> None:
-        if run.normalization_status == "DISPATCHED":
-            run.normalization_status = "CANCELLED"
-            run.normalization_cancelled_at = func.now()
-
-    @staticmethod
-    def _cancel_audio_part(part: PipelineAudioPartModel) -> None:
-        if part.status == "DISPATCHED":
-            part.status = "CANCELLED"
-            part.cancelled_at = func.now()
-
-    @staticmethod
-    def _cancel_enrichment(chunk: PipelineChunkWorkModel) -> None:
-        if chunk.enrichment_status == "DISPATCHED":
-            chunk.enrichment_status = "CANCELLED"
-            chunk.enrichment_cancelled_at = func.now()

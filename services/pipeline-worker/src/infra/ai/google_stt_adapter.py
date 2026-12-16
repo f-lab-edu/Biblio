@@ -64,6 +64,16 @@ STTCallable = Callable[..., Awaitable[dict[str, Any] | STTTranscriptionResult]]
 KeptRangeMs = tuple[float, float]
 
 
+@dataclass(slots=True)
+class STTOperationCheckpoint:
+    name: str | None
+    save: Callable[[str | None, str | None], Awaitable[None]]
+
+    async def update(self, name: str | None) -> None:
+        await self.save(self.name, name)
+        self.name = name
+
+
 def is_word_in_range(word: TranscriptWordDTO, kept_range_ms: KeptRangeMs) -> bool:
     """Return True when the word midpoint falls in [start, end) of the range.
 
@@ -127,6 +137,7 @@ class GoogleSTTAdapter:
         audio_uri: str,
         trace_id: str,
         kept_range_ms: KeptRangeMs | None = None,
+        checkpoint: STTOperationCheckpoint | None = None,
     ) -> STTTranscriptionResult:
         if not audio_uri.startswith("gs://"):
             raise ExternalAIAdapterError(
@@ -140,7 +151,7 @@ class GoogleSTTAdapter:
         last_error: ExternalAIAdapterError | None = None
         for attempt in range(self._max_retries + 1):
             try:
-                response = await self._call_client(audio_uri, trace_id, kept_range_ms)
+                response = await self._call_client(audio_uri, trace_id, kept_range_ms, checkpoint)
                 return self._normalize(response, trace_id)
             except (asyncio.TimeoutError, TimeoutError):
                 last_error = ExternalAIAdapterError(
@@ -179,10 +190,14 @@ class GoogleSTTAdapter:
         audio_uri: str,
         trace_id: str,
         kept_range_ms: KeptRangeMs | None,
+        checkpoint: STTOperationCheckpoint | None,
     ) -> dict[str, Any] | STTTranscriptionResult:
-        if kept_range_ms is None:
-            return await self._client(audio_uri, trace_id)
-        return await self._client(audio_uri, trace_id, kept_range_ms=kept_range_ms)
+        options: dict[str, Any] = {}
+        if kept_range_ms is not None:
+            options["kept_range_ms"] = kept_range_ms
+        if checkpoint is not None:
+            options["checkpoint"] = checkpoint
+        return await self._client(audio_uri, trace_id, **options)
 
     def _normalize(self, response: dict[str, Any] | STTTranscriptionResult, trace_id: str) -> STTTranscriptionResult:
         if isinstance(response, STTTranscriptionResult):

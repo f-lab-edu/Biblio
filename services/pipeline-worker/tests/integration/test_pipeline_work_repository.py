@@ -1,9 +1,10 @@
-from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
+from src.infra.db.stage_publisher import StagePublisher
+from src.infra.queue.inmemory_broker import InMemoryBrokerClient
 from src.infra.db.models import (
     PipelineAudioPartModel,
     PipelineChunkWorkModel,
@@ -82,7 +83,7 @@ def _make_chunk_work(
 class TestTerminalFailure:
     @pytest.mark.asyncio
     async def test_releases_sibling_work_and_preserves_finished_results(self, session_factory):
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
         video_id = await _create_video(session_factory)
         run = await repository.create_pipeline_run(video_id, "v1")
         async with session_factory.begin() as session:
@@ -115,7 +116,7 @@ class TestCreatePipelineRun:
     @pytest.mark.asyncio
     async def test_creates_first_active_run(self, session_factory):
         video_id = await _create_video(session_factory)
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
 
         created = await repository.create_pipeline_run(video_id, "pipeline-v1")
 
@@ -123,14 +124,14 @@ class TestCreatePipelineRun:
         assert created.pipeline_version == "pipeline-v1"
         assert created.status == "RUNNING"
         assert created.is_active is True
-        assert created.normalization_status == "READY"
+        assert created.normalization_status == "DISPATCHED"
         assert created.normalization_timestamps.ready_at is not None
         assert created.created_at is not None
 
     @pytest.mark.asyncio
     async def test_supersedes_active_run_before_creating_new_run(self, session_factory):
         video_id = await _create_video(session_factory)
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
         previous = await repository.create_pipeline_run(video_id, "pipeline-v1")
 
         current = await repository.create_pipeline_run(video_id, "pipeline-v2")
@@ -151,7 +152,7 @@ class TestCreatePipelineRun:
 
     @pytest.mark.asyncio
     async def test_rejects_missing_video_without_creating_run(self, session_factory):
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
 
         with pytest.raises(PipelineVideoNotFoundError):
             await repository.create_pipeline_run(uuid4(), "pipeline-v1")
@@ -162,7 +163,7 @@ class TestCreatePipelineRun:
     @pytest.mark.asyncio
     async def test_rejects_deleting_video_without_creating_run(self, session_factory):
         video_id = await _create_video(session_factory, status="DELETING")
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
 
         with pytest.raises(PipelineVideoDeletingError):
             await repository.create_pipeline_run(video_id, "pipeline-v1")
@@ -175,7 +176,7 @@ class TestGetActivePipelineRun:
     @pytest.mark.asyncio
     async def test_returns_current_run_after_replacement(self, session_factory):
         video_id = await _create_video(session_factory)
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
         await repository.create_pipeline_run(video_id, "pipeline-v1")
         current = await repository.create_pipeline_run(video_id, "pipeline-v2")
 
@@ -187,7 +188,7 @@ class TestGetActivePipelineRun:
     @pytest.mark.asyncio
     async def test_returns_none_when_video_has_no_run(self, session_factory):
         video_id = await _create_video(session_factory)
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
 
         assert await repository.get_active_pipeline_run(video_id) is None
 
@@ -199,14 +200,16 @@ class TestStartPipelineRun:
         session_factory,
     ):
         video_id = await _create_video(session_factory, status="UPLOADED")
-        repository = PipelineWorkRepository(session_factory)
+        broker = InMemoryBrokerClient()
+        repository = PipelineWorkRepository(session_factory, broker)
 
-        first = await repository.start_pipeline_run(video_id, "work-unit-v1")
-        duplicate = await repository.start_pipeline_run(video_id, "work-unit-v1")
+        first = await repository.start_pipeline_run(video_id, "work-unit-v1", trace_id=uuid4())
+        duplicate = await repository.start_pipeline_run(video_id, "work-unit-v1", trace_id=uuid4())
 
         assert first is not None
         assert duplicate is not None
         assert duplicate.id == first.id
+        assert broker.pending_count("NORMALIZE_VIDEO") == 1
         async with session_factory() as session:
             video = await session.get(VideoModel, video_id)
             assert video.status == "PROCESSING"
@@ -214,19 +217,19 @@ class TestStartPipelineRun:
 
     @pytest.mark.asyncio
     async def test_does_not_restart_completed_or_failed_video(self, session_factory):
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
         ready_video_id = await _create_video(session_factory, status="READY")
         failed_video_id = await _create_video(session_factory, status="FAILED")
 
-        assert await repository.start_pipeline_run(ready_video_id, "work-unit-v1") is None
-        assert await repository.start_pipeline_run(failed_video_id, "work-unit-v1") is None
+        assert await repository.start_pipeline_run(ready_video_id, "work-unit-v1", trace_id=uuid4()) is None
+        assert await repository.start_pipeline_run(failed_video_id, "work-unit-v1", trace_id=uuid4()) is None
 
 
 class TestDeletionWorkState:
     @pytest.mark.asyncio
     async def test_counts_running_work_by_execution_unit(self, session_factory):
         video_id = await _create_video(session_factory)
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
         run = await repository.create_pipeline_run(video_id, "pipeline-v1")
         batch_id = uuid4()
 
@@ -269,7 +272,7 @@ class TestDeletionWorkState:
     @pytest.mark.asyncio
     async def test_reports_no_deletion_wait_for_ready_work(self, session_factory):
         video_id = await _create_video(session_factory)
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
         await repository.create_pipeline_run(video_id, "pipeline-v1")
 
         assert await repository.count_running_work(video_id) == 0
@@ -278,7 +281,7 @@ class TestDeletionWorkState:
     @pytest.mark.asyncio
     async def test_cancels_only_ready_and_dispatched_work(self, session_factory):
         video_id = await _create_video(session_factory)
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
         run = await repository.create_pipeline_run(video_id, "pipeline-v1")
 
         async with session_factory() as session:
@@ -362,89 +365,44 @@ class TestDeletionWorkState:
         session_factory,
     ):
         video_id = await _create_video(session_factory)
-        repository = PipelineWorkRepository(session_factory)
+        repository = PipelineWorkRepository(session_factory, InMemoryBrokerClient())
         await repository.create_pipeline_run(video_id, "pipeline-v1")
 
         with pytest.raises(PipelineVideoNotDeletingError):
             await repository.cancel_pending_work_for_deleting_video(video_id)
 
 
-class TestDispatchedRecovery:
-    @pytest.mark.asyncio
-    async def test_recovers_only_expired_dispatched_normalization(self, session_factory):
-        first_video_id = await _create_video(session_factory)
-        second_video_id = await _create_video(session_factory)
-        repository = PipelineWorkRepository(session_factory)
-        expired = await repository.create_pipeline_run(first_video_id, "work-unit-v1")
-        fresh = await repository.create_pipeline_run(second_video_id, "work-unit-v1")
-        now = datetime.now(UTC)
-
-        async with session_factory() as session:
-            async with session.begin():
-                expired_model = await session.get(PipelineRunModel, expired.id)
-                fresh_model = await session.get(PipelineRunModel, fresh.id)
-                expired_model.normalization_status = "DISPATCHED"
-                expired_model.normalization_message_id = 10
-                expired_model.normalization_dispatched_at = now - timedelta(seconds=61)
-                fresh_model.normalization_status = "DISPATCHED"
-                fresh_model.normalization_message_id = 11
-                fresh_model.normalization_dispatched_at = now
-
-        recovered = await repository.recover_stale_dispatched_work(
-            "NORMALIZE_VIDEO",
-            visibility_timeout_sec=60,
-        )
-
-        async with session_factory() as session:
-            expired_model = await session.get(PipelineRunModel, expired.id)
-            fresh_model = await session.get(PipelineRunModel, fresh.id)
-        assert recovered == 1
-        assert expired_model.normalization_status == "READY"
-        assert expired_model.normalization_message_id is None
-        assert fresh_model.normalization_status == "DISPATCHED"
-        assert fresh_model.normalization_message_id == 11
-
-    @pytest.mark.asyncio
-    async def test_recovers_embedding_batch_and_its_active_chunks(
-        self,
-        session_factory,
-    ):
-        video_id = await _create_video(session_factory)
-        repository = PipelineWorkRepository(session_factory)
-        run = await repository.create_pipeline_run(video_id, "work-unit-v1")
-        batch_id = uuid4()
-        chunk = _make_chunk_work(
-            run.id,
-            chunk_index=0,
-            enrichment_status="COMPLETED",
-            embedding_status="DISPATCHED",
-            embedding_batch_id=batch_id,
-        )
-
-        async with session_factory() as session:
-            async with session.begin():
-                session.add(chunk)
-                session.add(
-                    PipelineEmbeddingBatchModel(
-                        batch_id=batch_id,
-                        chunk_work_ids=[str(chunk.chunk_work_id)],
-                        embedding_model_version="v001",
-                        index_name="video-chunks",
-                        status="DISPATCHED",
-                        message_id=22,
-                        dispatched_at=datetime.now(UTC) - timedelta(seconds=61),
-                    )
-                )
-
-        recovered = await repository.recover_stale_dispatched_work(
-            "EMBED_BATCH",
-            visibility_timeout_sec=60,
-        )
-
-        async with session_factory() as session:
-            batch = await session.get(PipelineEmbeddingBatchModel, batch_id)
-            chunk_model = await session.get(PipelineChunkWorkModel, chunk.chunk_work_id)
-        assert recovered == 1
-        assert batch.status == "READY"
-        assert batch.message_id is None
-        assert chunk_model.embedding_status == "READY"
+@pytest.mark.asyncio
+async def test_batches_are_bounded_by_run_target_and_final_tail(session_factory):
+    broker = InMemoryBrokerClient()
+    stages = StagePublisher(broker, batch_size=2)
+    repository = PipelineWorkRepository(session_factory, broker)
+    first, other = [
+        await repository.create_pipeline_run(await _create_video(session_factory), "v1")
+        for _ in range(2)
+    ]
+    async with session_factory.begin() as session:
+        chunks = [
+            _make_chunk_work(
+                first.id if i < 5 else other.id, chunk_index=i,
+                enrichment_status="COMPLETED", embedding_status="READY",
+            ) for i in range(6)
+        ]
+        chunks[2].enrichment_status = "RUNNING"
+        chunks[2].embedding_status = "WAITING_ENRICHMENT"
+        chunks[3].embedding_model_version = "v002"
+        chunks[4].index_name = "other-index"
+        session.add_all(chunks)
+        await session.flush()
+        await stages.embed(session, chunks[0], uuid4())
+        assert chunks[0].embedding_batch_id == chunks[1].embedding_batch_id
+        assert chunks[0].embedding_batch_id is not None
+        assert all(c.embedding_batch_id is None for c in chunks[2:])
+        chunks[2].enrichment_status = "COMPLETED"
+        chunks[2].embedding_status = "READY"
+        await session.flush()
+        for chunk in chunks:
+            await stages.embed(session, chunk, uuid4())
+        assert len({c.embedding_batch_id for c in chunks}) == 5
+        assert all(c.embedding_status == "DISPATCHED" for c in chunks)
+    assert broker.pending_count("EMBED_BATCH") == 5

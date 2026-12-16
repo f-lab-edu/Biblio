@@ -12,13 +12,9 @@ from src.infra.db.models import (
     VideoModel,
 )
 from src.infra.db.normalization_repository import NormalizationRepository
-from src.infra.db.pipeline_dispatch_unit_of_work import (
-    SqlAlchemyPipelineDispatchUnitOfWork,
-)
 from src.infra.storage.inmemory_storage import InMemoryStorageClient
 from src.schemas.messages import MessageType, NormalizeVideoMessage
 from src.services.normalization_service import NormalizationService
-from src.services.pipeline_work_scheduler import PipelineWorkScheduler
 from src.utils.workdir import WorkdirManager
 
 
@@ -101,14 +97,9 @@ async def test_normalization_persists_artifacts_and_dispatches_stt(
             )
 
     publisher = _Publisher()
-    scheduler = PipelineWorkScheduler(
-        SqlAlchemyPipelineDispatchUnitOfWork(session_factory, publisher)
-    )
     repository = NormalizationRepository(
         session_factory=session_factory,
         publisher=publisher,
-        scheduler=scheduler,
-        stt_capacity=2,
     )
     storage = InMemoryStorageClient({source_path: b"video"})
     service = NormalizationService(
@@ -200,14 +191,9 @@ async def test_retry_reuses_persisted_part_without_duplicate_dispatch(
             )
 
     publisher = _Publisher()
-    scheduler = PipelineWorkScheduler(
-        SqlAlchemyPipelineDispatchUnitOfWork(session_factory, publisher)
-    )
     repository = NormalizationRepository(
         session_factory=session_factory,
         publisher=publisher,
-        scheduler=scheduler,
-        stt_capacity=2,
     )
     media = _LocalMedia(fail_once_at_start_ms=895_000)
     storage = InMemoryStorageClient({source_path: b"video"})

@@ -4,15 +4,28 @@ on:
   pull_request:
     paths:
       - "services/pipeline-worker/**"
+      - "services/core-api/alembic/**"
+      - "services/core-api/src/**"
+      - "services/core-api/tests/support.py"
+      - "services/core-api/pyproject.toml"
+      - "services/core-api/poetry.lock"
+      - "packages/biblio-auth/**"
+      - "packages/test-support/**"
+      - "infra/e2e-db/**"
       - ".github/workflows/python-tests.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
 
 jobs:
   pipeline-worker:
     runs-on: ubuntu-latest
+
     defaults:
       run:
         working-directory: services/pipeline-worker
+
+    env:
+      PIPELINE_TEST_POSTGRES_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/pipeline_worker_test
 
     steps:
       - name: Checkout
@@ -26,13 +39,77 @@ jobs:
       - name: Install Poetry
         run: python -m pip install poetry
 
-      - name: Install dependencies
+      - name: Install pipeline-worker dependencies (with bench group)
         run: |
           poetry config virtualenvs.in-project true
-          poetry install --no-interaction
+          POETRY_INSTALLER_ONLY_BINARY=:all: poetry install --no-interaction --with bench
 
-      - name: Run test suite
-        run: poetry run poe check
+      - name: Install core-api dependencies for scale_out compare tests
+        working-directory: services/core-api
+        run: |
+          poetry config virtualenvs.in-project true
+          POETRY_INSTALLER_ONLY_BINARY=:all: poetry install --no-interaction --without dev
+
+      - name: Verify Docker
+        run: docker version
+
+      - name: Start isolated CI PostgreSQL (pgvector + PGMQ)
+        working-directory: .
+        run: >-
+          bash .github/scripts/start_pgmq_ci_db.sh
+          --container-name biblio-ci-pipeline-worker-db
+          --port 5432
+          --test-db pipeline_worker_test
+
+      - name: Run unit test suite
+        run: poetry run poe unit --junitxml="${{ runner.temp }}/pipeline-worker-unit-junit.xml"
+
+      - name: Run integration test suite
+        run: poetry run poe integration --junitxml="${{ runner.temp }}/pipeline-worker-integration-junit.xml"
+
+      - name: Verify required PostgreSQL and PGMQ tests ran
+        working-directory: .
+        run: >-
+          python3 .github/scripts/verify_required_pytest_xml.py
+          --junit "${{ runner.temp }}/pipeline-worker-unit-junit.xml"
+          --junit "${{ runner.temp }}/pipeline-worker-integration-junit.xml"
+          --forbid-skips
+          --require tests.integration.test_worker_session_keepalive_postgres
+          --require tests.integration.test_pipeline_dispatch_postgres
+          --require tests.integration.test_interrupted_handoff_quarantine_postgres
 
       - name: Run coverage gate
-        run: poetry run poe coverage
+        run: poetry run poe coverage --junitxml="${{ runner.temp }}/pipeline-worker-coverage-junit.xml"
+
+      - name: Verify required PostgreSQL and PGMQ tests ran in coverage gate
+        working-directory: .
+        run: >-
+          python3 .github/scripts/verify_required_pytest_xml.py
+          --junit "${{ runner.temp }}/pipeline-worker-coverage-junit.xml"
+          --forbid-skips
+          --require tests.integration.test_worker_session_keepalive_postgres
+          --require tests.integration.test_pipeline_dispatch_postgres
+          --require tests.integration.test_interrupted_handoff_quarantine_postgres
+
+      - name: Run scale_out compare offline tests
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: /nonexistent
+          CLOUDSDK_CONFIG: /nonexistent
+        run: poetry run pytest tools/scale_out/test_compare.py --junitxml="${{ runner.temp }}/scale-out-compare-junit.xml"
+
+      - name: Verify scale_out compare tests ran
+        working-directory: .
+        run: >-
+          python3 .github/scripts/verify_required_pytest_xml.py
+          --junit "${{ runner.temp }}/scale-out-compare-junit.xml"
+          --forbid-skips
+          --require tools.scale_out.test_compare
+          --require tools.scale_out.test_compare.TestCompareRetryAndHandoffBreakdown
+          --require tools.scale_out.test_compare.TestSchemaVerification
+          --require tools.scale_out.test_compare.TestWallClockRollbackAlignment
+          --require tools.scale_out.test_compare.TestLegacyRecordCompatibility
+
+      - name: Stop CI PostgreSQL container
+        if: always()
+        working-directory: .
+        run: docker rm -f biblio-ci-pipeline-worker-db || true

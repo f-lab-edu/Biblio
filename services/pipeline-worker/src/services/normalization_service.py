@@ -1,13 +1,14 @@
 import asyncio
-from time import perf_counter
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 from typing import Protocol
 from uuid import UUID
 
 from loguru import logger
 
+from src.infra.queue.consumer import StageHandlerResult
 from src.infra.storage.client import MediaInput
 from src.schemas.messages import NormalizeVideoMessage
 from src.services.pipeline_errors import InvalidStageInput
@@ -129,16 +130,6 @@ class NormalizationResultRepository(Protocol):
         trace_id: UUID,
     ) -> bool: ...
 
-    async def save_frame_candidate(
-        self,
-        *,
-        video_id: UUID,
-        pipeline_run_id: UUID,
-        frame_index: int,
-        timestamp_ms: int,
-        frame_gcs_path: str,
-    ) -> bool: ...
-
     async def complete_normalization(
         self,
         *,
@@ -146,17 +137,9 @@ class NormalizationResultRepository(Protocol):
         pipeline_run_id: UUID,
         total_part_count: int,
         total_frame_count: int,
+        frames: list[FrameCandidate],
         trace_id: UUID,
     ) -> bool: ...
-
-
-class NormalizationAssemblyBoundary(Protocol):
-    async def advance(
-        self,
-        *,
-        pipeline_run_id: UUID,
-        trace_id: UUID,
-    ) -> object: ...
 
 
 class NormalizationWorkdirs(Protocol):
@@ -275,7 +258,6 @@ class NormalizationService:
         frame_extraction_concurrency: int,
         stt_model_version: str,
         signed_url_ttl_sec: int,
-        assembly_boundary: NormalizationAssemblyBoundary | None = None,
     ) -> None:
         self._media = media
         self._storage = storage
@@ -290,52 +272,25 @@ class NormalizationService:
         self._frame_extraction_concurrency = frame_extraction_concurrency
         self._stt_model_version = stt_model_version
         self._signed_url_ttl_sec = signed_url_ttl_sec
-        self._assembly_boundary = assembly_boundary
 
-    async def execute(self, message: NormalizeVideoMessage) -> None:
+    async def execute(self, message: NormalizeVideoMessage) -> StageHandlerResult:
+        skipped = StageHandlerResult("SKIPPED", reason="stale_after_claim")
         resume_state = await self._repository.get_resume_state(
             video_id=message.video_id,
             pipeline_run_id=message.pipeline_run_id,
         )
         if resume_state is None:
-            return
+            return skipped
 
         uploaded_paths: list[str] = []
 
         with self._workdirs.temporary(message.video_id) as workdir:
-            media_input = await asyncio.to_thread(
-                self._storage.create_media_input,
-                resume_state.source_path,
-                expires_in_seconds=self._signed_url_ttl_sec,
-                expected_generation=resume_state.source_generation,
-            )
-            if resume_state.source_generation is None:
-                generation_bound = await self._repository.bind_source_identity(
-                    video_id=message.video_id,
-                    pipeline_run_id=message.pipeline_run_id,
-                    storage_path=resume_state.source_path,
-                    generation=media_input.generation,
-                )
-                if not generation_bound:
-                    return
-            stage_log = _normalization_log(message)
-            stage_log.bind(
-                event_name="gcs.media_input.ready",
-                source_generation=media_input.generation,
-            ).info("gcs.media_input.ready")
-            probe_started_at = perf_counter()
-            duration_ms = await asyncio.to_thread(
-                self._media.probe_duration_ms,
-                media_input.url,
-            )
-            stage_log.bind(
-                event_name="ffmpeg.operation.succeeded",
-                operation="probe",
-                duration_ms=round((perf_counter() - probe_started_at) * 1000),
-                media_duration_ms=duration_ms,
-            ).info("ffmpeg.operation.succeeded")
+            source = await self._prepare_source(message, resume_state)
+            if source is None:
+                return skipped
+            media_input, duration_ms = source
             if await self._discard_if_inactive(message, uploaded_paths):
-                return
+                return skipped
             parts = self._plan_parts(message, duration_ms)
             frames = self._plan_frames(message, duration_ms)
             pending_parts = self._pending_parts(parts, resume_state.parts)
@@ -347,7 +302,7 @@ class NormalizationService:
                 workdir,
                 uploaded_paths,
             ):
-                return
+                return skipped
             if not await self._create_frames(
                 message,
                 media_input.url,
@@ -355,27 +310,60 @@ class NormalizationService:
                 workdir,
                 uploaded_paths,
             ):
-                return
+                return skipped
             completed = await self._repository.complete_normalization(
                 video_id=message.video_id,
                 pipeline_run_id=message.pipeline_run_id,
                 total_part_count=len(parts),
                 total_frame_count=len(frames),
+                frames=pending_frames,
                 trace_id=message.trace_id,
             )
             if not completed:
                 await self._discard_if_inactive(message, uploaded_paths)
-            else:
-                stage_log.bind(
-                    event_name="normalization.completed",
-                    part_count=len(parts),
-                    frame_count=len(frames),
-                ).info("normalization.completed")
-                if self._assembly_boundary is not None:
-                    await self._assembly_boundary.advance(
-                        pipeline_run_id=message.pipeline_run_id,
-                        trace_id=message.trace_id,
-                    )
+                return skipped
+            _normalization_log(message).bind(
+                event_name="normalization.completed",
+                part_count=len(parts),
+                frame_count=len(frames),
+            ).info("normalization.completed")
+            return StageHandlerResult("SUCCEEDED")
+
+    async def _prepare_source(
+        self, message: NormalizeVideoMessage, resume_state: NormalizationResumeState,
+    ) -> tuple[MediaInput, int] | None:
+        media_input = await asyncio.to_thread(
+            self._storage.create_media_input,
+            resume_state.source_path,
+            expires_in_seconds=self._signed_url_ttl_sec,
+            expected_generation=resume_state.source_generation,
+        )
+        if resume_state.source_generation is None:
+            generation_bound = await self._repository.bind_source_identity(
+                video_id=message.video_id,
+                pipeline_run_id=message.pipeline_run_id,
+                storage_path=resume_state.source_path,
+                generation=media_input.generation,
+            )
+            if not generation_bound:
+                return None
+        stage_log = _normalization_log(message)
+        stage_log.bind(
+            event_name="gcs.media_input.ready",
+            source_generation=media_input.generation,
+        ).info("gcs.media_input.ready")
+        probe_started_at = perf_counter()
+        duration_ms = await asyncio.to_thread(
+            self._media.probe_duration_ms,
+            media_input.url,
+        )
+        stage_log.bind(
+            event_name="ffmpeg.operation.succeeded",
+            operation="probe",
+            duration_ms=round((perf_counter() - probe_started_at) * 1000),
+            media_duration_ms=duration_ms,
+        ).info("ffmpeg.operation.succeeded")
+        return media_input, duration_ms
 
     def _pending_parts(
         self,
@@ -464,40 +452,11 @@ class NormalizationService:
         workdir: Path,
         uploaded_paths: list[str],
     ) -> bool:
-        for part in parts:
-            if await self._discard_if_inactive(message, uploaded_paths):
+        for position, part in enumerate(parts):
+            if position and await self._discard_if_inactive(message, uploaded_paths):
                 return False
-            output_file = workdir / f"part-{part.part_index:03d}.flac"
-            extraction_started_at = perf_counter()
-            await asyncio.to_thread(
-                self._media.extract_audio_part,
-                media_url,
-                output_file,
-                start_ms=part.start_ms,
-                end_ms=part.end_ms,
-            )
-            extraction_duration_ms = round(
-                (perf_counter() - extraction_started_at) * 1000
-            )
-            output_bytes = output_file.stat().st_size
-            _normalization_log(message).bind(
-                event_name="ffmpeg.operation.succeeded",
-                operation="extract_audio_part",
-                part_index=part.part_index,
-                duration_ms=extraction_duration_ms,
-                output_bytes=output_bytes,
-            ).info("ffmpeg.operation.succeeded")
-            upload_started_at = perf_counter()
-            await self._storage.upload_object(output_file, part.storage_path)
-            _normalization_log(message).bind(
-                event_name="gcs.operation.succeeded",
-                operation="upload_audio_part",
-                part_index=part.part_index,
-                duration_ms=round((perf_counter() - upload_started_at) * 1000),
-                object_bytes=output_bytes,
-            ).info("gcs.operation.succeeded")
+            await self._upload_audio_part(message, media_url, part, workdir)
             uploaded_paths.append(part.storage_path)
-            output_file.unlink(missing_ok=True)
             persistence_started_at = perf_counter()
             if not await self._repository.complete_part_and_dispatch(
                 video_id=message.video_id,
@@ -515,6 +474,40 @@ class NormalizationService:
                 duration_ms=round((perf_counter() - persistence_started_at) * 1000),
             ).info("db.transaction.succeeded")
         return True
+
+    async def _upload_audio_part(
+        self, message: NormalizeVideoMessage, media_url: str, part: NormalizationPart, workdir: Path,
+    ) -> None:
+        output_file = workdir / f"part-{part.part_index:03d}.flac"
+        extraction_started_at = perf_counter()
+        await asyncio.to_thread(
+            self._media.extract_audio_part,
+            media_url,
+            output_file,
+            start_ms=part.start_ms,
+            end_ms=part.end_ms,
+        )
+        extraction_duration_ms = round(
+            (perf_counter() - extraction_started_at) * 1000
+        )
+        output_bytes = output_file.stat().st_size
+        _normalization_log(message).bind(
+            event_name="ffmpeg.operation.succeeded",
+            operation="extract_audio_part",
+            part_index=part.part_index,
+            duration_ms=extraction_duration_ms,
+            output_bytes=output_bytes,
+        ).info("ffmpeg.operation.succeeded")
+        upload_started_at = perf_counter()
+        await self._storage.upload_object(output_file, part.storage_path)
+        _normalization_log(message).bind(
+            event_name="gcs.operation.succeeded",
+            operation="upload_audio_part",
+            part_index=part.part_index,
+            duration_ms=round((perf_counter() - upload_started_at) * 1000),
+            object_bytes=output_bytes,
+        ).info("gcs.operation.succeeded")
+        output_file.unlink(missing_ok=True)
 
     async def _create_frames(
         self,
@@ -557,15 +550,6 @@ class NormalizationService:
             ).info("gcs.operation.succeeded")
             uploaded_paths.append(frame.storage_path)
             output_file.unlink(missing_ok=True)
-            if not await self._repository.save_frame_candidate(
-                video_id=message.video_id,
-                pipeline_run_id=message.pipeline_run_id,
-                frame_index=frame.frame_index,
-                timestamp_ms=frame.timestamp_ms,
-                frame_gcs_path=frame.storage_path,
-            ):
-                await self._discard_if_inactive(message, uploaded_paths)
-                return False
         return True
 
     async def _extract_frame_files(

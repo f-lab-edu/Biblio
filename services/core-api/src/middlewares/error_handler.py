@@ -67,6 +67,12 @@ class ConflictError(ApiError):
     message = "The request conflicts with the current resource state."
 
 
+class ServiceUnavailableError(ApiError):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    code = "SERVICE_UNAVAILABLE"
+    message = "The service is temporarily overloaded. Retry later."
+
+
 class NotImplementedApiError(ApiError):
     status_code = status.HTTP_501_NOT_IMPLEMENTED
     code = "NOT_IMPLEMENTED"

@@ -12,6 +12,7 @@ class MessageType(str, Enum):
     PROJECT_DELETE_REQUEST = "PROJECT_DELETE_REQUEST"
     NORMALIZE_VIDEO = "NORMALIZE_VIDEO"
     TRANSCRIBE_PART = "TRANSCRIBE_PART"
+    ASSEMBLE_CHUNKS = "ASSEMBLE_CHUNKS"
     ENRICH_CHUNK = "ENRICH_CHUNK"
     EMBED_BATCH = "EMBED_BATCH"
 
@@ -37,6 +38,7 @@ class MessageEnvelope(BaseModel):
         if self.message_type in {
             MessageType.NORMALIZE_VIDEO,
             MessageType.TRANSCRIBE_PART,
+            MessageType.ASSEMBLE_CHUNKS,
             MessageType.ENRICH_CHUNK,
             MessageType.EMBED_BATCH,
         }:
@@ -96,6 +98,12 @@ class TranscribePartMessage(StageMessageBase):
     stt_model_version: str = Field(..., min_length=1)
 
 
+class AssembleChunksMessage(StageMessageBase):
+    message_type: Literal[MessageType.ASSEMBLE_CHUNKS]
+    pipeline_run_id: UUID
+    video_id: UUID
+
+
 class EnrichChunkMessage(StageMessageBase):
     message_type: Literal[MessageType.ENRICH_CHUNK]
     pipeline_run_id: UUID
@@ -117,6 +125,7 @@ class EmbedBatchMessage(StageMessageBase):
 StageMessage: TypeAlias = (
     NormalizeVideoMessage
     | TranscribePartMessage
+    | AssembleChunksMessage
     | EnrichChunkMessage
     | EmbedBatchMessage
 )
@@ -125,6 +134,7 @@ QueueMessage: TypeAlias = MessageEnvelope | StageMessage
 STAGE_MESSAGE_MODELS = {
     MessageType.NORMALIZE_VIDEO: NormalizeVideoMessage,
     MessageType.TRANSCRIBE_PART: TranscribePartMessage,
+    MessageType.ASSEMBLE_CHUNKS: AssembleChunksMessage,
     MessageType.ENRICH_CHUNK: EnrichChunkMessage,
     MessageType.EMBED_BATCH: EmbedBatchMessage,
 }

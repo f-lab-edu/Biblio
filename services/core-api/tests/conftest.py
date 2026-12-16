@@ -8,7 +8,8 @@ from alembic.config import Config
 from docker.errors import DockerException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from testcontainers.postgres import PostgresContainer
 
 from src.core.config import Settings
@@ -16,6 +17,7 @@ from src.infra.feedback_delivery import InMemoryFeedbackEventDeliveryClient
 from src.infra.inmemory_broker import InMemoryBrokerClient
 from src.infra.inmemory_storage import InMemoryStorageClient
 from src.main import create_app
+from tests.db_safety import ensure_url_is_empty
 from tests.support import AppContext, SessionFactory, TEST_JWT_SIGNING_KEY
 
 
@@ -29,6 +31,12 @@ def to_asyncpg_url(connection_url: str) -> str:
 
 @pytest.fixture(scope="session")
 def postgres_url() -> Generator[str, None, None]:
+    dedicated_url = os.environ.get("CORE_TEST_POSTGRES_URL")
+    if dedicated_url:
+        if not (make_url(dedicated_url).database or "").endswith("_test"):
+            raise ValueError("CORE_TEST_POSTGRES_URL must point to a disposable *_test database")
+        yield to_asyncpg_url(dedicated_url)
+        return
     try:
         container = PostgresContainer("pgvector/pgvector:pg16")
         container.start()
@@ -43,6 +51,8 @@ def postgres_url() -> Generator[str, None, None]:
 
 @pytest.fixture(scope="session")
 def migrated_database(postgres_url: str) -> Generator[None, None, None]:
+    # 아래 downgrade와 TRUNCATE가 기존 데이터를 지우지 않도록 사용자 테이블이 있으면 먼저 중단한다.
+    ensure_url_is_empty(postgres_url)
     previous_database_url = os.environ.get("DATABASE_URL")
     os.environ["DATABASE_URL"] = postgres_url
 

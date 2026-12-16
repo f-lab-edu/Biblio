@@ -23,7 +23,7 @@ def reset_settings_cache(
     monkeypatch.chdir(tmp_path)
     get_settings.cache_clear()
 
-    for env_var in (*REQUIRED_ENV_VARS, "BROKER_TYPE"):
+    for env_var in (*REQUIRED_ENV_VARS, "BROKER_TYPE", "DB_IDLE_SESSION_TIMEOUT_SEC"):
         monkeypatch.delenv(env_var, raising=False)
 
     yield
@@ -49,7 +49,27 @@ def test_settings_load_values_from_environment(monkeypatch: pytest.MonkeyPatch) 
     assert settings.jwt_secret_key == TEST_JWT_SIGNING_KEY
     assert settings.database_url == "postgresql+asyncpg://user:pass@localhost:5432/app"
     assert settings.broker_type == "pgmq"
+    assert settings.db_idle_session_timeout_sec is None
     assert settings.feedback_rollback_queue_name == "feedback.rollback.high"
+
+
+def test_db_idle_session_timeout_reads_override_and_rejects_non_positive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GCP_PROJECT_ID", "project-id")
+    monkeypatch.setenv("GCS_VIDEO_BUCKET_NAME", "video-bucket")
+    monkeypatch.setenv("JWT_SECRET_KEY", TEST_JWT_SIGNING_KEY)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:pass@localhost:5432/app")
+    monkeypatch.setenv("DB_IDLE_SESSION_TIMEOUT_SEC", "45")
+
+    settings = get_settings()
+
+    assert settings.db_idle_session_timeout_sec == pytest.approx(45.0)
+
+    monkeypatch.setenv("DB_IDLE_SESSION_TIMEOUT_SEC", "0")
+    get_settings.cache_clear()
+    with pytest.raises(ValidationError):
+        get_settings()
 
 
 def test_feedback_rollback_queue_name_reads_override(monkeypatch: pytest.MonkeyPatch) -> None:
