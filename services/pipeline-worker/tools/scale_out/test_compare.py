@@ -918,6 +918,7 @@ asyncio.run(run_middleware())
         )
         completed = subprocess.run(
             [str(core_python), "-c", probe, str(tmp_path)],
+            cwd=core_api_dir,
             env=env,
             capture_output=True,
             text=True,
