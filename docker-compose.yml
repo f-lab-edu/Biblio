@@ -101,6 +101,7 @@ services:
         condition: service_completed_successfully
       managed-embedding-endpoint:
         condition: service_healthy
+    restart: unless-stopped
 
   feedback-ingestion-pipeline:
     build:

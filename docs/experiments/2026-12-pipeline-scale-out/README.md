@@ -993,6 +993,12 @@ python3 artifacts/load-tests/2026-12-pipeline-scale-out/billable-e2e/verify.py
 - 워커의 `WORKER_OWNER_DATABASE_URL`은 소유권 확인용, 워커의 `DATABASE_URL`은 데이터 처리용, API의 `DATABASE_URL`은 등록용이다. 같은 PostgreSQL DB를 가리키는 전용 일반 계정에 각각 `CONNECTION LIMIT 8`, `24`, `32`를 지정해야 접속 단계부터 위 상한을 적용할 수 있다. 이 예시는 `max_connections=100`, 워커당 ORM 풀 3개, 워커 8개 기준이다. 세션 잠금을 유지해야 하므로 트랜잭션별로 서버 연결이 바뀌는 풀은 사용할 수 없다.
 - Compose에서 `CORE_API_DATABASE_URL`과 `PIPELINE_DATABASE_URL`로 서비스별 접속 주소를 지정하고 워커에 `WORKER_OWNER_DATABASE_URL`을 전달한다. `WORKER_QUEUES='["TRANSCRIBE_PART","ASSEMBLE_CHUNKS"]'`처럼 역할을 나누면 삭제 큐 `DELETE_REQUEST`와 `PROJECT_DELETE_REQUEST`도 담당 워커를 지정해야 한다. 기본 설정은 같은 로그인 계정을 공유한다. 이때 앱의 승인 상한은 적용되지만 로그인 단계의 분리 효과는 없다.
 - 이관 계정으로 먼저 PGMQ 큐를 만들고 일반 계정에 역할별 테이블·시퀀스·함수 권한을 부여한다. `tools/scale_out/safety.py`의 부하용 계정은 실험에 쓰인 경로만 허용한다. 운영 시 프로젝트·삭제 등 다른 기능에 필요한 권한을 추가해야 한다.
+- **프로세스 감독자 필요성과 재기동 정책**: `pipeline-worker`는 소유권 세션(`WorkerSession`)의 advisory lock 정합성을 유지하기 위해 DB 재기동이나 연결 단절 시 내부 재연결 대신 `lost` 상태로 전환하고 종료한다. 자동 복귀하려면 프로세스 감독자(Docker Compose, systemd, 오케스트레이터 등)가 반드시 있어야 하며, 기본 `docker-compose.yml`의 `pipeline-worker`는 `restart: unless-stopped`를 사용한다. 이 설정은 DB 재기동으로 종료된 워커를 자동 재기동하되, 운영자의 수동 정지(`docker compose stop pipeline-worker`)는 유지한다.
+- **DB 재기동 뒤 복구 확인 절차**:
+  1. `docker compose ps pipeline-worker`와 컨테이너 `RestartCount`로 DB 재기동 뒤 워커가 자동 재기동해 실행(`Up`) 상태에 복귀했는지 확인한다.
+  2. 워커 로그에서 세션 단절 종료(`Pipeline worker session lost`) 뒤 새 기동 완료(`pipeline worker ready queues=...`)가 기록됐는지 확인한다.
+  3. PostgreSQL에서 `pg_stat_activity`의 `application_name = 'pipeline-owner'` 연결이 복구되고, `pipeline_consumer_slot`에 중단된 이전 소유자 슬롯이 남지 않으며 큐 메시지가 다시 소비되는지 확인한다.
+  4. `docker compose stop pipeline-worker` 실행 시 워커가 자동 재기동되지 않고 정지 상태를 유지하는지 확인한다.
 
 ## 재현 조건
 
