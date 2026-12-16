@@ -359,25 +359,29 @@ class PipelineWorkerConsumer:
         shutdown = stop_event or asyncio.Event()
         places = asyncio.Semaphore(concurrency)
 
+        def check_delivery_cancellation(queue_name: str, error: asyncio.CancelledError) -> None:
+            if not shutdown.is_set():
+                # A cancelled child alone would leave a live session holding an invisible delivery.
+                raise RuntimeError(f"Delivery cancelled on {queue_name}") from error
+
         async def execute(queue_name: str, message: BrokerMessage) -> None:
             try:
                 await self._deliver(broker, queue_name, message)
             except asyncio.CancelledError as error:
-                if not shutdown.is_set():
-                    # A cancelled child alone would leave a live session holding an invisible delivery.
-                    raise RuntimeError(f"Delivery cancelled on {queue_name}") from error
+                check_delivery_cancellation(queue_name, error)
                 raise
             except Exception:
                 logger.exception("error processing message from {}", queue_name)
             finally:
                 places.release()
 
-        async with asyncio.TaskGroup() as tasks:
+        async def poll(tasks: asyncio.TaskGroup) -> None:
             while not shutdown.is_set():
                 processed = False
                 for queue_name in queue_names:
                     await places.acquire()
                     if shutdown.is_set():
+                        places.release()
                         return
                     messages = await broker.consume(queue_name, limit=1)
                     if messages:
@@ -389,7 +393,10 @@ class PipelineWorkerConsumer:
                     try:
                         await asyncio.wait_for(shutdown.wait(), timeout=poll_interval_sec)
                     except TimeoutError:
-                        continue
+                        pass
+
+        async with asyncio.TaskGroup() as tasks:
+            await poll(tasks)
 
     def _log_dispatch_started(
         self,

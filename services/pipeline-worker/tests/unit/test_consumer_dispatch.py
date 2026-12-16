@@ -349,8 +349,10 @@ async def test_run_forever_stops_before_polling_another_message() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cancelled_delivery_stops_its_session_instead_of_leaking_a_slot():
+@pytest.mark.parametrize("during_shutdown", [False, True])
+async def test_cancelled_delivery_fails_the_session_only_outside_shutdown(during_shutdown: bool):
     broker = InMemoryBrokerClient()
+    shutdown = asyncio.Event()
     await broker.enqueue("PREPROCESS_REQUEST", {
         "message_type": "PREPROCESS_REQUEST", "payload_version": "v2",
         "trace_id": str(uuid4()), "attempt": 1, "video_ids": [str(uuid4())],
@@ -358,13 +360,21 @@ async def test_cancelled_delivery_stops_its_session_instead_of_leaking_a_slot():
     })
 
     def cancel(_):
+        if during_shutdown:
+            shutdown.set()
         raise asyncio.CancelledError
 
     consumer = PipelineWorkerConsumer({MessageType.PREPROCESS_REQUEST: cancel})
+    session = consumer.run_forever(
+        broker, ["PREPROCESS_REQUEST"], poll_interval_sec=0.01, stop_event=shutdown
+    )
     async with asyncio.timeout(2):
-        with pytest.raises(ExceptionGroup) as caught:
-            await consumer.run_forever(broker, ["PREPROCESS_REQUEST"], poll_interval_sec=0.01)
-    assert any("Delivery cancelled" in str(error) for error in caught.value.exceptions)
+        if during_shutdown:
+            await session
+        else:
+            with pytest.raises(ExceptionGroup) as caught:
+                await session
+            assert any("Delivery cancelled" in str(error) for error in caught.value.exceptions)
 
 
 class _SingleMessageBroker:
