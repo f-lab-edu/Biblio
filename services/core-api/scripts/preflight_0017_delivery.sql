@@ -12,33 +12,68 @@
 --   WAITING_*                큐에 메시지가 있어 정상 대기 중인 행의 개수(target_id 없음).
 --                            삭제 중 프로젝트에 속한 DELETING 영상은 프로젝트 행의 점검 결과를 따른다.
 --   INVISIBLE_MESSAGES       숨김 시간이 지나지 않은 메시지 수와 가장 늦은 재노출 시각(retry_after).
+--   INVALID_MESSAGE          운영자 확인 대상이다. state는 큐 이름, target_id는 PGMQ 메시지 번호다.
 -- archived_copies는 같은 대상이 보관 큐에 남아 있는 횟수다. 0보다 크면 발행 누락이 아니라
 -- 처리 도중 중단이었을 수 있으니 운영자가 영상 상태와 산출물을 함께 확인한다.
-WITH preprocess_waiting AS (
-    SELECT q.msg_id, q.vt, target.video_id
-    FROM pgmq.q_preprocess_request AS q
+WITH deliveries AS (
+    SELECT 'PREPROCESS_REQUEST' AS queue_name, msg_id, vt, message FROM pgmq.q_preprocess_request
+    UNION ALL SELECT 'DELETE_REQUEST', msg_id, vt, message FROM pgmq.q_delete_request
+    UNION ALL SELECT 'PROJECT_DELETE_REQUEST', msg_id, vt, message FROM pgmq.q_project_delete_request
+),
+contract AS (
+    SELECT '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AS uuid_pattern,
+           ('^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]'
+            || '([.][0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$') AS timestamp_pattern
+),
+validated AS (
+    -- 기존 발행기가 쓰는 형식만 자동 승인한다. 그 밖의 형식은 운영자가 확인한다.
+    SELECT d.*, (
+        jsonb_typeof(message) = 'object'
+        AND (message ->> 'message_type') = queue_name
+        AND (message ->> 'payload_version') ~ '^v[0-9]+$'
+        AND jsonb_typeof(message -> 'attempt') = 'number'
+        AND (message ->> 'attempt') ~ '^[1-9][0-9]*$'
+        AND (message ->> 'trace_id') ~* uuid_pattern
+        AND (message ->> 'issued_at') ~ timestamp_pattern
+        AND pg_input_is_valid(message ->> 'issued_at', 'timestamp with time zone')
+        AND CASE WHEN queue_name = 'PROJECT_DELETE_REQUEST' THEN
+            (message ->> 'project_id') ~* uuid_pattern
+            AND (message -> 'video_ids' IS NULL OR message -> 'video_ids' = 'null'::jsonb)
+        ELSE
+            message ->> 'project_id' IS NULL
+            AND CASE WHEN jsonb_typeof(message -> 'video_ids') = 'array' THEN
+                jsonb_array_length(message -> 'video_ids') > 0
+                AND NOT EXISTS (
+                    SELECT FROM jsonb_array_elements_text(message -> 'video_ids') AS target(video_id)
+                    WHERE (target.video_id ~* uuid_pattern) IS NOT TRUE
+                )
+            ELSE false END
+        END
+        AND CASE WHEN jsonb_typeof(message) = 'object' THEN
+            NOT EXISTS (
+                SELECT FROM jsonb_object_keys(message) AS field(name)
+                WHERE field.name NOT IN (
+                    'message_type', 'payload_version', 'attempt', 'trace_id', 'issued_at', 'project_id', 'video_ids'
+                )
+            )
+        ELSE false END
+    ) IS TRUE AS valid
+    FROM deliveries AS d CROSS JOIN contract
+),
+waiting_video AS (
+    SELECT q.queue_name, lower(target.video_id) AS video_id
+    FROM validated AS q
     CROSS JOIN LATERAL jsonb_array_elements_text(
-        CASE WHEN jsonb_typeof(q.message -> 'video_ids') = 'array'
+        CASE WHEN q.valid AND q.queue_name <> 'PROJECT_DELETE_REQUEST'
              THEN q.message -> 'video_ids' ELSE '[]'::jsonb END
     ) AS target(video_id)
-),
-delete_waiting AS (
-    SELECT q.msg_id, q.vt, target.video_id
-    FROM pgmq.q_delete_request AS q
-    CROSS JOIN LATERAL jsonb_array_elements_text(
-        CASE WHEN jsonb_typeof(q.message -> 'video_ids') = 'array'
-             THEN q.message -> 'video_ids' ELSE '[]'::jsonb END
-    ) AS target(video_id)
-),
-project_delete_waiting AS (
-    SELECT q.msg_id, q.vt, q.message ->> 'project_id' AS project_id
-    FROM pgmq.q_project_delete_request AS q
 ),
 uploaded AS (
     SELECT v.id, v.project_id, v.updated_at, w.message_count
     FROM video AS v
     LEFT JOIN (
-        SELECT video_id, count(*) AS message_count FROM preprocess_waiting GROUP BY video_id
+        SELECT video_id, count(*) AS message_count FROM waiting_video
+        WHERE queue_name = 'PREPROCESS_REQUEST' GROUP BY video_id
     ) AS w ON w.video_id = v.id::text
     WHERE v.status = 'UPLOADED'
 ),
@@ -48,7 +83,8 @@ deleting_video AS (
     FROM video AS v
     LEFT JOIN project AS p ON p.id = v.project_id AND p.lifecycle_state = 'DELETING'
     LEFT JOIN (
-        SELECT video_id, count(*) AS message_count FROM delete_waiting GROUP BY video_id
+        SELECT video_id, count(*) AS message_count FROM waiting_video
+        WHERE queue_name = 'DELETE_REQUEST' GROUP BY video_id
     ) AS w ON w.video_id = v.id::text
     WHERE v.status = 'DELETING'
 ),
@@ -56,7 +92,8 @@ deleting_project AS (
     SELECT p.id, p.updated_at, w.message_count
     FROM project AS p
     LEFT JOIN (
-        SELECT project_id, count(*) AS message_count FROM project_delete_waiting GROUP BY project_id
+        SELECT lower(message ->> 'project_id') AS project_id, count(*) AS message_count
+        FROM validated WHERE valid AND queue_name = 'PROJECT_DELETE_REQUEST' GROUP BY 1
     ) AS w ON w.project_id = p.id::text
     WHERE p.lifecycle_state = 'DELETING'
 ),
@@ -92,13 +129,12 @@ findings AS (
            NULL::timestamptz, NULL::bigint
     FROM deleting_project WHERE message_count IS NOT NULL
     UNION ALL
+    SELECT 'INVALID_MESSAGE', msg_id::text, NULL, queue_name, NULL::timestamptz, 1, vt, NULL::bigint
+    FROM validated WHERE NOT valid
+    UNION ALL
     SELECT 'INVISIBLE_MESSAGES', NULL, NULL, m.queue_name, NULL::timestamptz, count(*),
            max(m.vt), NULL::bigint
-    FROM (
-        SELECT 'PREPROCESS_REQUEST' AS queue_name, vt FROM pgmq.q_preprocess_request
-        UNION ALL SELECT 'DELETE_REQUEST', vt FROM pgmq.q_delete_request
-        UNION ALL SELECT 'PROJECT_DELETE_REQUEST', vt FROM pgmq.q_project_delete_request
-    ) AS m
+    FROM deliveries AS m
     WHERE m.vt > now()
     GROUP BY m.queue_name
 )

@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 from collections.abc import AsyncGenerator, Generator
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -27,6 +28,7 @@ from scripts.preflight_0017_delivery import (
     check,
     orphan_rows,
     republish_one,
+    stop_reasons,
 )
 from tests.pgmq_scratch_db import create_clean_pgmq_scratch_database, drop_scratch_database
 
@@ -108,7 +110,14 @@ async def _add_video(session: AsyncSession, *, status: str, project_id: UUID | N
 
 
 async def _send(session: AsyncSession, queue_name: str, message: dict[str, object]) -> int:
-    payload = {"message_type": queue_name, "payload_version": "v2", "attempt": 1, **message}
+    payload = {
+        "message_type": queue_name,
+        "payload_version": "v2",
+        "attempt": 1,
+        "trace_id": str(uuid4()),
+        "issued_at": datetime.now(UTC).isoformat(),
+        **message,
+    }
     result = await session.execute(
         text("SELECT pgmq.send(:queue_name, CAST(:message AS jsonb))"),
         {"queue_name": queue_name, "message": json.dumps(payload)},
@@ -143,7 +152,6 @@ async def _seed_legacy_state(session_factory: async_sessionmaker[AsyncSession]) 
         await _send(session, "PREPROCESS_REQUEST", {"video_ids": [str(ids["uploaded_waiting"])]})
         invisible_id = await _send(session, "PREPROCESS_REQUEST", {"video_ids": [str(ids["uploaded_invisible"])]})
         archived_id = await _send(session, "PREPROCESS_REQUEST", {"video_ids": [str(ids["uploaded_archived"])]})
-        await _send(session, "PREPROCESS_REQUEST", {"video_ids": "not-a-list"})
         await _send(session, "DELETE_REQUEST", {"video_ids": [str(ids["deleting_batch_a"]), str(ids["deleting_batch_b"])]})
         await _send(session, "PROJECT_DELETE_REQUEST", {"project_id": str(ids["project_waiting"])})
         await session.execute(text("SELECT pgmq.set_vt('PREPROCESS_REQUEST', CAST(:id AS bigint), 3600)"), {"id": invisible_id})
@@ -152,6 +160,34 @@ async def _seed_legacy_state(session_factory: async_sessionmaker[AsyncSession]) 
 
 
 class TestLegacyPreflight:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "override",
+        [
+            {"message_type": "DELETE_REQUEST"},
+            {"trace_id": None},
+            {"issued_at": "2026-02-30T00:00:00+00:00"},
+            {"payload_version": "2"},
+            {"attempt": 0},
+            {"video_ids": "not-a-list"},
+            {"project_id": "not-a-uuid"},
+            {"unexpected": True},
+        ],
+    )
+    async def test_invalid_delivery_does_not_cover_target(self, session_factory, override) -> None:
+        async with session_factory.begin() as session:
+            video_id = await _add_video(session, status="UPLOADED")
+            receipt = await _send(
+                session, "PREPROCESS_REQUEST", {"video_ids": [str(video_id)], **override},
+            )
+
+        rows = await check(session_factory)
+
+        assert stop_reasons(rows) == [
+            f"INVALID_MESSAGE PREPROCESS_REQUEST/{receipt}",
+            f"ORPHAN_UPLOADED {video_id}",
+        ]
+
     @pytest.mark.asyncio
     async def test_fixture_runs_on_0016_schema_before_0017_delivery_tables(self, session_factory) -> None:
         async with session_factory() as session:
@@ -204,6 +240,44 @@ class TestLegacyPreflight:
 
 
 class TestRepublishOneTarget:
+    @pytest.mark.asyncio
+    async def test_malformed_and_valid_messages_for_same_target_do_not_trigger_duplicate(
+        self, session_factory,
+    ) -> None:
+        async with session_factory.begin() as session:
+            video_id = await _add_video(session, status="UPLOADED")
+            await _send(session, "PREPROCESS_REQUEST", {"video_ids": [str(video_id)], "trace_id": None})
+            await _send(session, "PREPROCESS_REQUEST", {"video_ids": [str(video_id).upper()]})
+
+        rows = await check(session_factory)
+        assert orphan_rows(rows) == []
+        assert _by_finding(rows, "WAITING_UPLOADED")[0].item_count == 1
+        assert len(_by_finding(rows, "INVALID_MESSAGE")) == 1
+        with pytest.raises(RepublishRefused, match="already has a waiting message"):
+            await republish_one(session_factory, "ORPHAN_UPLOADED", video_id)
+        assert await _count_waiting(session_factory, "PREPROCESS_REQUEST") == 2
+
+    @pytest.mark.asyncio
+    async def test_republish_waits_for_invalid_delivery_to_be_resolved(self, session_factory) -> None:
+        async with session_factory.begin() as session:
+            video_id = await _add_video(session, status="UPLOADED")
+            receipt = await _send(
+                session, "PREPROCESS_REQUEST", {"video_ids": [str(video_id), "not-a-uuid"]},
+            )
+
+        with pytest.raises(RepublishRefused, match="Resolve invalid messages"):
+            await republish_one(session_factory, "ORPHAN_UPLOADED", video_id)
+        assert await _count_waiting(session_factory, "PREPROCESS_REQUEST") == 1
+
+        async with session_factory.begin() as session:
+            await session.execute(
+                text("SELECT pgmq.archive('PREPROCESS_REQUEST', CAST(:receipt AS bigint))"), {"receipt": receipt},
+            )
+
+        await republish_one(session_factory, "ORPHAN_UPLOADED", video_id)
+        assert await _count_waiting(session_factory, "PREPROCESS_REQUEST") == 1
+        assert stop_reasons(await check(session_factory)) == []
+
     @pytest.mark.asyncio
     async def test_republishes_orphan_once_and_refuses_repeat(self, session_factory) -> None:
         ids = await _seed_legacy_state(session_factory)

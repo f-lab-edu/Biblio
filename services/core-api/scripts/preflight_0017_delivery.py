@@ -2,6 +2,8 @@
 
 check는 읽기 전용 트랜잭션에서 preflight_0017_delivery.sql만 실행하고 자동 재발행하지 않는다.
 republish는 운영자가 고른 대상 한 건만 행 잠금 아래에서 다시 점검한 뒤 큐에 한 번 발행한다.
+check는 발행 누락 또는 INVALID_MESSAGE가 있으면 종료 코드 2를 반환한다.
+같은 큐에 INVALID_MESSAGE가 있으면 운영자가 해당 배달을 확인하고 해결한 뒤 재발행한다.
 
 사용 예(services/core-api에서, 구버전 API와 워커를 모두 멈춘 뒤):
     DATABASE_URL=postgresql+asyncpg://... python -m scripts.preflight_0017_delivery check
@@ -26,10 +28,11 @@ from src.services.transactional_publish import publish_video_messages_in_session
 
 PREFLIGHT_SQL_PATH = Path(__file__).with_name("preflight_0017_delivery.sql")
 EXIT_CLEAN = 0
-EXIT_ORPHANS_FOUND = 2
+EXIT_BLOCKED = 2
 EXIT_REPUBLISH_REFUSED = 3
 
 ORPHAN_PREFIX = "ORPHAN_"
+INVALID_MESSAGE = "INVALID_MESSAGE"
 # 점검 결과 종류별로 발행할 메시지 종류와 행 잠금 SQL을 한 곳에 모은다.
 LOCK_SQL = {
     "ORPHAN_UPLOADED": "SELECT id FROM video WHERE id = :target_id AND status = 'UPLOADED' FOR UPDATE",
@@ -75,7 +78,12 @@ def orphan_rows(rows: Sequence[PreflightRow]) -> list[PreflightRow]:
 
 def stop_reasons(rows: Sequence[PreflightRow]) -> list[str]:
     """0017 적용을 멈춰야 하는 이유. 비어 있어야 다음 단계로 진행한다."""
-    return [f"{row.finding} {row.target_id}" for row in orphan_rows(rows)]
+    return [
+        f"{row.finding} {row.state}/{row.target_id}" if row.finding == INVALID_MESSAGE
+        else f"{row.finding} {row.target_id}"
+        for row in rows
+        if row.is_orphan or row.finding == INVALID_MESSAGE
+    ]
 
 
 async def check(session_factory: async_sessionmaker[AsyncSession]) -> list[PreflightRow]:
@@ -105,14 +113,19 @@ async def republish_one(
     if lock_sql is None:
         raise RepublishRefused(f"Unsupported finding: {finding}")
     async with session_factory() as session:
+        await session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
         locked = await session.execute(text(lock_sql), {"target_id": target_id})
         if locked.first() is None:
             raise RepublishRefused("Target is not in the expected state.")
         rows = await run_preflight(session)
         if not any(row.finding == finding and row.target_id == str(target_id) for row in rows):
             raise RepublishRefused("Target already has a waiting message or was resolved.")
+        message = _message_for(finding, target_id)
+        queue = message.message_type
+        if any(row.finding == INVALID_MESSAGE and row.state == queue for row in rows):
+            raise RepublishRefused(f"Resolve invalid messages in {queue} before republishing.")
         await publish_video_messages_in_session(
-            session, PGMQBrokerClient(), [_message_for(finding, target_id)]
+            session, PGMQBrokerClient(), [message]
         )
         await session.commit()
 
@@ -154,7 +167,7 @@ async def _run(arguments: argparse.Namespace) -> int:
     finally:
         await engine.dispose()
     print(format_rows(rows))
-    return EXIT_ORPHANS_FOUND if stop_reasons(rows) else EXIT_CLEAN
+    return EXIT_BLOCKED if stop_reasons(rows) else EXIT_CLEAN
 
 
 def main() -> int:

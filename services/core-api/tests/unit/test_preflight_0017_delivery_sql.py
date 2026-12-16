@@ -53,6 +53,12 @@ class TestPreflightSqlShape:
 
 
 class TestStopReasons:
+    def test_invalid_delivery_blocks_migration_even_when_a_valid_message_covers_the_target(self) -> None:
+        invalid = PreflightRow("INVALID_MESSAGE", "42", None, "DELETE_REQUEST", None, 1, None, None)
+
+        assert orphan_rows([invalid]) == []
+        assert stop_reasons([_row("WAITING_DELETING_VIDEO"), invalid]) == ["INVALID_MESSAGE DELETE_REQUEST/42"]
+
     def test_waiting_and_invisible_rows_do_not_stop_the_migration(self) -> None:
         rows = [_row("WAITING_UPLOADED"), _row("INVISIBLE_MESSAGES")]
 
