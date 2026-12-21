@@ -1,0 +1,245 @@
+[
+  {
+    "qid": "q004",
+    "user_input": "작은 육식 공룡이 손잡이를 돌려 출입구를 열 수 없는 신체 구조상 이유",
+    "reference": "벨로키랍토르는 두 손바닥이 서로 마주 보고 둘째와 셋째 손가락을 따로 움직일 수 없었다. 그래서 영화처럼 앞발로 문을 열 수 없었다고 영상은 설명한다.",
+    "reference_contexts": [
+      "손의 구조 역시 손바닥이 서로 마주 보는 일명 박수 치는 자세이며 두 번째 손가락과 세 번째 손가락의 경우 따로 움직일 수가 없습니다.",
+      "그래서 엄밀히 말하면 영화에서 나온 앞발로 문 열기는 불가능하다고 볼 수 있죠."
+    ]
+  },
+  {
+    "qid": "q014",
+    "user_input": "달러 인덱스는 무엇을 기준으로 한 지표인가",
+    "reference": "달러 인덱스는 여섯 개 주요 통화 대비 달러 가치를 나타낸 지표입니다. 이 여섯 개 주요 통화에는 원화는 포함되지 않으며, 유로화나 엔화 같은 통화가 포함됩니다.",
+    "reference_contexts": [
+      "달러 인덱스라는 건 여섯 개 주요 통화 대비 달러 가치를 나타낸 거예요.",
+      "자, 이 여섯 개 주요 통화에 우리 원화는 당연히 없습니다.",
+      "유로화나 엔화 같은 통화가 있고요."
+    ]
+  },
+  {
+    "qid": "q022",
+    "user_input": "양자라는 단어의 뜻은 무엇인가",
+    "reference": "양자는 양의 기본 단위, 즉 양의 덩어리라는 뜻이다.",
+    "reference_contexts": [
+      "그럼 자는 일본어에서 온 접미사인데 기본 단위 아니면 뭐 덩어리 이런 뜻을 가지고 있어요.",
+      "그러면 양자 하면 말 그대로 양의 기본 단위 양의 덩어리라는 뜻이에요."
+    ]
+  },
+  {
+    "qid": "q024",
+    "user_input": "주변 잡음을 반대 위상 음파로 상쇄하는 헤드폰 원리",
+    "reference": "영상의 노이즈 캔슬링 이어폰은 외부 소리를 감지해 파형을 거꾸로 뒤집은 소리를 낸다. 두 음파가 간섭하면서 외부 소리가 상쇄된다.",
+    "reference_contexts": [
+      "노이즈 캔슬링 이어폰 소리가 파동이잖아요.",
+      "재민 교수님이 말씀하신 대로 이렇게 오는 거를 얘가 감지를 해 가지고 거꾸로 그대로 내는 거예요.",
+      "그러면은 외부 소리가 간섭 현상으로 차단이 되는 거죠."
+    ]
+  },
+  {
+    "qid": "q031",
+    "user_input": "RAG를 쓰면 환각이 완전히 없어지나",
+    "reference": "RAG는 환각을 줄여 주지만 완전히 없애지는 못한다. 올바른 자료를 찾아도 맥락을 잘못 이해하면 틀린 답을 낼 수 있다.",
+    "reference_contexts": [
+      "렉이 환각을 완전히 없애 주는 건 아닙니다.",
+      "올바른 자료를 가져와도 맥락을 잘못 이해하면 여전히 틀린 답을 낼 수 있어요.",
+      "줄여 준다이지 없앤다가 아니라는 점 꼭 기억해 두세요."
+    ]
+  },
+  {
+    "qid": "q044",
+    "user_input": "연준 단기 국채 매입이 양적완화 시작인지",
+    "reference": "출연자는 이번 단기 국채 매입을 양적완화의 시작으로 보지 않았다. 단기 자금이 부족해진 시장에 유동성을 공급해 지급준비금을 충분히 유지하고 은행 간 금리를 목표 범위 안에서 조절하려는 조치라고 설명했다.",
+    "reference_contexts": [
+      "최근에 단기 금융 시장에서 금리가 상승했다는 점을 감안해서 단기 미국 국채를 매입하기로 결정을 했고 이로써 충분한 지급 준비금을 유지하겠다 라고 언급했습니다.",
+      "그리고 지급 준비금 및 현재 단기 금융 시장에 대해 우려하고 있는지에 대해서는 예상보다 단기 금융 시장이 타이트해져서 단기 국채를 매입하기로 결정했고 지급 증금이 즉 지급 준비금이 조금 줄어든 상황에서 유동성을 공급할 예정이다라고 얘기를 했습니다.",
+      "예예 그럼 이걸 QE 이거 시작됐다 이렇게 볼 수도 있나요?",
+      "아 그거는 아닙니다.",
+      "예 그 3.5에서 3.75%를 유지를 하기 위해서 아 은행 간에 아 빌려주고 빌리는 금리를 자기네 자체 유동성을 통해서 조절을 하는데 아 최근에 단기 시장에 단기 금융 시장에 자금이 좀 모자라다 보니까 어떤 때 보면은 그 상단을 올라가는 듯 때가 있어요.",
+      "아 그러면 돈을 좀 풀어 가지고 아 금리를 그 범위 안에 있도록 어 낮추는 역할을 합니다."
+    ]
+  },
+  {
+    "qid": "q048",
+    "user_input": "Oracle 주당순이익 증가폭이 과장돼 보이는 원인",
+    "reference": "오라클이 보유 지분 일부를 팔아 얻은 일회성 처분이익이 주당순이익에 상당 부분 반영돼 증가폭이 커 보였다. 이 처분이익은 세전 27억 달러였다.",
+    "reference_contexts": [
+      "그리고 EPS 같은 경우도 어 EPS 같은 경우는 그 컨센서스가 1.64 불이었는데 2.26 불 나오면서 YY로 54% 는 것처럼 보이지만 오라클이 보유한 일부 지분 매각에 의한 지분 처분 이익으로 인해서 세전으로 2.7 빌리언 달러가 증가를 했는데 그 부분이 EPS도 일부 반영된 거로 보면은 YY로 54% 증가했지만 일회성 이익이 상당히 반영됐다라고 보시면 될 것 같습니다."
+    ]
+  },
+  {
+    "qid": "q053",
+    "user_input": "초신성 폭발은 별이 안에서 터지는 것인지",
+    "reference": "영상에서 설명한 초신성 폭발은 별이 안쪽 압력으로 폭탄처럼 터지는 현상이 아니다. 별이 먼저 붕괴한 뒤 그 반동으로 물질을 사방으로 튕겨 내보내는 과정이다.",
+    "reference_contexts": [
+      "그래서 많은 분들이 별의 폭발과 관련해서도 크게 오해하고 있는 것 중에 하나가 있는데 보통 별의 폭발을 가만히 있던 별이 폭탄 터지듯이 안에서 강한 압력으로 밀어내서 터지는 것이다라고 생각하고 있더라고요.",
+      "하지만 그런 것은 아닙니다.",
+      "정확하게 말하면 한 번 붕괴했던 별이 그 반동으로 사방으로 물질을 튕겨 내보내는 과정, 그것이 실제 별의 폭발이라고 볼 수 있겠죠."
+    ]
+  },
+  {
+    "qid": "q055",
+    "user_input": "LIGO 중력파 검출기의 원리",
+    "reference": "LIGO는 끝에 거울이 있는 두 방향의 경로로 레이저를 쏜다. 두 빛이 같은 거리를 가면 파형이 일치하지만 중력파로 경로 길이에 차이가 생기면 파형이 어긋나므로 이 변화로 중력파를 감지한다.",
+    "reference_contexts": [
+      "이 기다란 4km 길이를 따라서 양쪽 방향으로 레이저를 발사합니다.",
+      "그리고 그 끝에는 아주 매끈한 거울 장치가 있죠.",
+      "만약 중력파가 지구를 흡수하고 지나가서 이 검출기도 약간 출렁이게 되고 레이저가 날아가는 경로에 차이가 생기게 된다면 각각의 니은 자 방향으로 날아갔던 두 레이저 빛 줄기의 파형에 약간의 어긋남이 발생하게 될 겁니다.",
+      "만약 중력파가 출렁이지 않았다면 모두 정확히 똑같은 거리를 날아온 빛을 보게 될 것이고 파형은 정확하게 일치해야 되겠죠."
+    ]
+  },
+  {
+    "qid": "q060",
+    "user_input": "북한 2군단이 수원을 노린 이유",
+    "reference": "수원은 서울을 방어하려고 남쪽에서 올라오는 국군 병력의 집결지였다. 북한 제2군단은 수원을 먼저 점령해 서울을 포위하고 증원군을 차단하려 했다.",
+    "reference_contexts": [
+      "그들의 목표는 수원.",
+      "당시 기습 당한 국군은 서울을 사수하려 남쪽에서 부랴부랴 병력을 올려보내고 있었습니다.",
+      "그들의 집결지가 바로 수원이었죠.",
+      "북한 2군단은 그걸 노려서 수원를 국군보다 먼저 접수하고자 했습니다.",
+      "이들이 국군보다 먼저 도달하면 서울은 위아래로 포위되고 증원군마저 차단됩니다."
+    ]
+  },
+  {
+    "qid": "q061",
+    "user_input": "춘천 옥산포에서 자주포를 파괴한 심일 소위",
+    "reference": "춘천 옥산포에서 국군 제6사단 대전차포 중대 심일 소위는 북한군의 진격을 막으려고 특공대를 꾸렸다. 특공대는 수류탄과 화염병으로 북한군 자주포 두 대를 파괴했다.",
+    "reference_contexts": [
+      "제2군단에서 춘천으로 진격하던 북한군 2사단은 SU-76 자주포 열 대를 앞세우고 밀어붙였습니다.",
+      "국군 방어선은 순식간에 돌파, 계획대로 가나 싶었지만 옥산포에서 변수가 터졌습니다.",
+      "국군 6사단 대전차포 중대 심일 소위가 이들을 반드시 막아야 한다는 걸 간파하고 특공대를 꾸려서 수류탄 화염병 육탄 공격으로 북한 자주포를 파괴해 버린 것이죠.",
+      "그것도 두 대나요."
+    ]
+  },
+  {
+    "qid": "q073",
+    "user_input": "화웨이 트리플 폴더폰에 들어간 부품 국산화 수준",
+    "reference": "영상에서는 화웨이 트리플 폴더폰에 쓰인 기술이 100% 중국 기술이라고 설명한다. CPU와 메모리, GPU, 디스플레이를 예로 든다.",
+    "reference_contexts": [
+      "그래서 요즘은 제가 놀랐던 거는 요번에 나오는 트리플 폴더 폰에 보면 100% 중국 기술이거든요.",
+      "거기에 들어가는 CPU, 메모리, GPU, 모든 것들이 다 중국 기술로 돼 있고 디스플레이까지 근데 접으면 삼성 폰만 해지는 화웨이가 얘기한 트리플 폴더 폰을 내놓은 이유는 우리는 하이엔드로 간다."
+    ]
+  },
+  {
+    "qid": "q088",
+    "user_input": "인덱스 없이 1억 명 사용자 테이블을 풀스캔하면 얼마나 걸리나",
+    "reference": "사용자 테이블에 1억 명의 사용자가 있고 페이지당 약 100개 행이 들어가 총 100만 페이지가 될 때, SSD에서 RAM으로의 왕복 1회가 약 100마이크로초 걸리므로 원하는 항목을 찾는 데 최악의 경우 100초가 걸린다. 다만 실제로는 프리페칭(prefetching)과 기타 데이터베이스 최적화가 있어 3~5초에 가깝게 줄어들 수 있다.",
+    "reference_contexts": [
+      "To illustrate this, if we had a 100 million users in our user table and each page, as I said, has maybe about a 100 rows, then that's a million of these pages.",
+      "Now, each round trip from SSD to RAM is about 100 microseconds and so that's a 100 seconds in the worst case for us to find the item that we're looking for.",
+      "Now it's worth noting that in reality there's prefetching and there's other database optimizations that we probably actually get this down closer to 3 to 5 seconds."
+    ]
+  },
+  {
+    "qid": "q090",
+    "user_input": "위도 경도 범위 검색에 B-tree가 맞지 않는 이유",
+    "reference": "B-tree는 1차원 데이터에는 매우 뛰어나지만 위도·경도와 같은 2차원 데이터에는 적합하지 않기 때문입니다. 위도와 경도 범위 조건으로 조회하면 각 축에 해당하는 긴 띠(long strips) 데이터를 모두 가져와 메모리에 올린 뒤, 실제로 원하는 중간 교차 영역을 얻기 위해 상당히 비용이 큰 병합(merge)을 수행해야 합니다.",
+    "reference_contexts": [
+      "So, B-trees really excel at one-dimensional data, but not two-dimensional data like this.",
+      "And so, if we look at this diagram here, that query would give us all of this data for latitude, all of this data for longitude.",
+      "And then we're gonna load both of those things into memory and then do a fairly expensive merge until we get this middle area, which is what we actually care about.",
+      "And so, we still needed to get each of these long strips, pull them into memory, and do the merge."
+    ]
+  },
+  {
+    "qid": "q103",
+    "user_input": "TCP 연결 수립에 왕복이 한 번 드는 이유",
+    "reference": "TCP는 양쪽이 준비됐는지 삼방향 핸드셰이크로 확인한다. 클라이언트가 연결을 요청하고 서버의 답을 받기까지 한 번 왕복하며, 이어서 클라이언트가 확인을 보낸다.",
+    "reference_contexts": [
+      "그러려면 먼저 양쪽이 서로 준비됐다는 걸 확인해야 해요.",
+      "이걸 삼방향 핸드셰이크라고 불러요.",
+      "클라이언트가 연결하자고 보내고 서버가 좋다고 답하고 클라이언트가 확인했다고 한 번 더 보내죠.",
+      "중요한 건 이 과정에 한 번의 왕복이 든다는 거예요."
+    ]
+  },
+  {
+    "qid": "q110",
+    "user_input": "광원을 어둡게 할수록 밝기가 매끄럽게 줄지 않고 뚝뚝 끊겨 내려가는 현상",
+    "reference": "매우 약한 빛의 세기를 광자 수로 나타내면 광자가 세 개, 두 개, 한 개, 영 개처럼 줄어 밝기가 연속적인 직선 대신 계단 모양으로 내려간다.",
+    "reference_contexts": [
+      "많이 약하게 했을 때를 생각을 해 보면 이제는 빛을 점점 점점 약하게 할 때 이렇게 기울어진 직선으로 표현을 하는 게 아니라 광자 열 개, 광자 아홉 개, 광자 여덟 개, 일곱 개, 이렇게 쭉쭉쭉쭉 해서 세 개, 두 개, 한 개, 영 개, 이런 식으로 직선이 아닌 계단으로 표현이 되는 거죠."
+    ]
+  },
+  {
+    "qid": "q119",
+    "user_input": "트럼프가 롤모델로 삼는 관세 대통령 매킨리",
+    "reference": "트럼프가 롤모델로 삼은 인물은 미국 제25대 대통령 윌리엄 매킨리다. 매킨리는 빠르게 성장하던 미국 산업을 보호하려고 높은 관세를 부과했다.",
+    "reference_contexts": [
+      "그리고 아시다시피 트럼프 대통령이 특히 좋아하고 또 롤모델로 삼는 윌리엄 매킨리 제 25대 대통령이 이 시기의 대통령입니다.",
+      "급속도로 성장하는 미국의 산업을 보호하기 위해서 관세를 어마어마하게 부과했었던 대통령으로 유명하죠."
+    ]
+  },
+  {
+    "qid": "q121",
+    "user_input": "바워버드 정자새 수컷이 암컷을 유혹하는 방법",
+    "reference": "정자새 수컷은 나뭇가지 등으로 움막 같은 집을 짓고 암컷은 집을 얼마나 잘 지었는지 평가한다. 수컷은 집을 장식하기도 한다.",
+    "reference_contexts": [
+      "그러니까 이제 나뭇가지 같은 걸로 이렇게 움막처럼 만들기도 하고 뭐 그래 갖고 그걸 이제 암컷들이 나중에 와서 평가.",
+      "집을 얼마나 잘 지었나를 평가하는 거예요.",
+      "근데 그걸로 끝이 나는 게 아니라 그 집을 또 장식을 해요."
+    ]
+  },
+  {
+    "qid": "q135",
+    "user_input": "엔비디아 2028년 차세대 GPU 아키텍처 이름",
+    "reference": "엔비디아가 2028년에 내놓을 예정인 새로운 GPU 아키텍처의 이름은 파인만입니다.",
+    "reference_contexts": [
+      "2028년에는 또 다시 새로운 GPU 아키텍처인 파인만을 내놓을 예정입니다."
+    ]
+  },
+  {
+    "qid": "q153",
+    "user_input": "추론 모드를 켜면 생기는 장단점",
+    "reference": "ChatGPT에서 리즌을 클릭하고 질문하면 내부적으로 LLM 자체가 질문을 주고받는 과정을 여러 번 반복합니다. 그 결과 더 깊이 있고 더 좋은 답을 줄 수 있다는 장점이 있지만, 응답이 더 오래 걸리고 꽤 많이 느려지기도 하며 AI 에이전트를 만든 입장에서는 비용 부담도 더 늘어난다는 단점이 있습니다.",
+    "reference_contexts": [
+      "지금 보시는 건 ChatGPT인데요.",
+      "그래서 요 리즌을 클릭을 하고 질문을 하면은 더 오래 걸립니다.",
+      "그래서 내부적으로 LLM 자체가 질문을 하고 받고 하고 받고 요거를 여러 번 반복을 하게 돼요.",
+      "그래서 더 깊이 있는 더 좋은 답을 줄 수 있다라는 게 장점이고 단점은 느려집니다.",
+      "AI 에이전트를 만든 입장에서는 당연히 비용에 대한 부담도 더 늘어나겠죠."
+    ]
+  },
+  {
+    "qid": "q157",
+    "user_input": "LLM 사전학습 실습에서 동작 확인용으로 에포크는 몇 번이면 충분한가",
+    "reference": "이 실습에서 동작을 확인하는 데에는 약 10~20에포크면 충분하다고 설명한다.",
+    "reference_contexts": [
+      "여기서는 에포크를 100번을 돌렸는데 제가 해 보고 나니까 100번씩까지는 할 필요 없을 거 같아요.",
+      "뭐 한 열 번, 스무 번 정도만 해도 아 이게 되네?",
+      "이게 진짜 되는구나 정도는 확인을 하실 수 있을 거 같습니다."
+    ]
+  },
+  {
+    "qid": "q163",
+    "user_input": "asyncio에서 time.sleep을 쓰면 이벤트 루프가 막히는 이유",
+    "reference": "이 예시에서 이벤트 루프는 한 스레드에서 여러 코루틴을 번갈아 실행한다. time.sleep은 이벤트 루프에 제어권을 돌려주지 않고 그 스레드를 막으므로 대기가 끝날 때까지 다른 작업으로 넘어갈 수 없다.",
+    "reference_contexts": [
+      "We have one thread and the event loop basically switches between the coroutines.",
+      "If I say time.sleep delay instead of asyncio.sleep delay, this doesn't work anymore because now I'm never returning control back to the event loop.",
+      "I now basically say there is some downtime, but since we're not using multi-threading here, what is actually happening is we're just waiting, we're blocking uh the thread.",
+      "So we're just waiting for this to finish before we can move on."
+    ]
+  },
+  {
+    "qid": "q175",
+    "user_input": "아인슈타인의 등가 원리 로켓 가속 예시",
+    "reference": "영상에서는 우주에서 9.8 m/s²로 가속하는 로켓 안에 있는 상황을 지구 표면에 서 있는 상황과 같다고 설명한다. 이 예시는 가속 운동과 중력 작용의 등가성을 보여 준다.",
+    "reference_contexts": [
+      "We would have said, \"Oh, he's being pulled down to the ground because the gravity of the Earth is is exerting a force.\" But Einstein said, \"While that person is in motion, what we call free fall motion, they don't actually feel no gravity at all.\" So there must be some equivalence between accelerated motion and the action of gravity.",
+      "So Einstein arrived at what he called the equivalence principle.",
+      "If you were stuck in a rocket in outer space accelerating at 9.8 m/s squared, then it would be the exact same as if you were standing on the surface of Earth."
+    ]
+  },
+  {
+    "qid": "q186",
+    "user_input": "what reciprocal tariffs mean",
+    "reference": "If the other country charges a tariff, the US charges one in return. The US matches the other country's rate.",
+    "reference_contexts": [
+      "If they charge us, we charge them.",
+      "If they're 25, we're at 25.",
+      "If they're at 10, we're at 10.",
+      "And if they're much higher than 25, that's where we are too."
+    ]
+  }
+]

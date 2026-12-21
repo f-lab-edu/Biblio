@@ -1,0 +1,1507 @@
+{
+  "run_id": "20261221-125",
+  "scope": "eval-v1 pilot 30",
+  "decisions_sha256": "cd83a5d9807f053c6d0588892fe51fdc875a953340e76457b43299f651c27655",
+  "items": [
+    {
+      "qid": "q004",
+      "status": "revise",
+      "issues": [
+        "초안 과장",
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "qSzQpLqRPj0",
+          "video_id": "7229ffde-67c0-4980-bb30-4dcae790ad53",
+          "start_ms": 294000,
+          "end_ms": 313000,
+          "reference": "벨로키랍토르는 두 손바닥이 서로 마주 보고 둘째와 셋째 손가락을 따로 움직일 수 없었다. 그래서 영화처럼 앞발로 문을 열 수 없었다고 영상은 설명한다.",
+          "facts": [
+            {
+              "fact": "벨로키랍토르는 두 손바닥이 서로 마주 보고 둘째와 셋째 손가락을 따로 움직일 수 없었다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 40,
+                  "start_ms": 300360,
+                  "end_ms": 308280,
+                  "text": "손의 구조 역시 손바닥이 서로 마주 보는 일명 박수 치는 자세이며 두 번째 손가락과 세 번째 손가락의 경우 따로 움직일 수가 없습니다.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "그래서 영화처럼 앞발로 문을 열 수 없었다고 영상은 설명한다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 40,
+                  "start_ms": 300360,
+                  "end_ms": 308280,
+                  "text": "손의 구조 역시 손바닥이 서로 마주 보는 일명 박수 치는 자세이며 두 번째 손가락과 세 번째 손가락의 경우 따로 움직일 수가 없습니다.",
+                  "outside": false
+                },
+                {
+                  "index": 41,
+                  "start_ms": 308480,
+                  "end_ms": 313000,
+                  "text": "그래서 엄밀히 말하면 영화에서 나온 앞발로 문 열기는 불가능하다고 볼 수 있죠.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "초안은 날갯깃까지 직접 원인으로 묶었다. 39의 손가락 서수가 빠졌다. 날갯깃은 보충 설명이며 41은 손잡이를 돌리는 동작까지 명시하지 않는다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q014",
+      "status": "keep",
+      "issues": [],
+      "variants": [
+        {
+          "v": "2jiuLmH7BOA",
+          "video_id": "504f0e89-9044-4bcf-a93e-409b52a3be2d",
+          "start_ms": 656080,
+          "end_ms": 661040,
+          "reference": "달러 인덱스는 여섯 개 주요 통화 대비 달러 가치를 나타낸 지표입니다. 이 여섯 개 주요 통화에는 원화는 포함되지 않으며, 유로화나 엔화 같은 통화가 포함됩니다.",
+          "facts": [
+            {
+              "fact": "달러 인덱스는 주요 통화 여섯 개 대비 달러 가치를 나타낸다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 140,
+                  "start_ms": 656080,
+                  "end_ms": 661040,
+                  "text": "달러 인덱스라는 건 여섯 개 주요 통화 대비 달러 가치를 나타낸 거예요.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "유로화와 엔화는 포함되고 원화는 빠진다.",
+              "required": false,
+              "evidence": [
+                {
+                  "index": 141,
+                  "start_ms": 661280,
+                  "end_ms": 664560,
+                  "text": "자, 이 여섯 개 주요 통화에 우리 원화는 당연히 없습니다.",
+                  "outside": true
+                },
+                {
+                  "index": 142,
+                  "start_ms": 664720,
+                  "end_ms": 666560,
+                  "text": "유로화나 엔화 같은 통화가 있고요.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "비교 기준은 140에 있다. 141~142의 통화 예는 선택 사항이다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q022",
+      "status": "revise",
+      "issues": [
+        "필수 범위 과다",
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "l28wWgyXof4",
+          "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+          "start_ms": 158000,
+          "end_ms": 169800,
+          "reference": "양자는 양의 기본 단위, 즉 양의 덩어리라는 뜻이다.",
+          "facts": [
+            {
+              "fact": "양자는 양의 기본 단위, 즉 양의 덩어리라는 뜻이다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 50,
+                  "start_ms": 158000,
+                  "end_ms": 163800,
+                  "text": "그럼 자는 일본어에서 온 접미사인데 기본 단위 아니면 뭐 덩어리 이런 뜻을 가지고 있어요.",
+                  "outside": false
+                },
+                {
+                  "index": 51,
+                  "start_ms": 163800,
+                  "end_ms": 169800,
+                  "text": "그러면 양자 하면 말 그대로 양의 기본 단위 양의 덩어리라는 뜻이에요.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "광자 하나와 에너지 양자의 등식은 제외했다. 두 영상 모두 단어의 정의를 제공한다. 셀 수 있다는 물리적 해석과 일본어 유래나 영어 어원은 공통 필수 조건이 아니다.",
+          "outside_required": false
+        },
+        {
+          "v": "2OC9dAA7sXc",
+          "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+          "start_ms": 46000,
+          "end_ms": 64200,
+          "reference": "양자는 많고 적음을 나타내는 양의 단위라는 뜻이다.",
+          "facts": [
+            {
+              "fact": "양자는 많고 적음을 나타내는 양의 단위라는 뜻이다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 6,
+                  "start_ms": 45960,
+                  "end_ms": 54600,
+                  "text": "양자역학은 한자로 쓰면 양 우리가 양이 많다 양이 적다라고 할 때 쓰는 그 양이라는 한자를 쓰고요.",
+                  "outside": false
+                },
+                {
+                  "index": 7,
+                  "start_ms": 55000,
+                  "end_ms": 58920,
+                  "text": "자는 이제 저희가 보통 이렇게 단위를 뜻하는 접미사입니다.",
+                  "outside": false
+                },
+                {
+                  "index": 8,
+                  "start_ms": 58920,
+                  "end_ms": 64200,
+                  "text": "그래서 양자라는 뜻은 양의 단위라는 뜻을 가지고 있습니다.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "광자 하나와 에너지 양자의 등식은 제외했다. 6~8만으로 같은 정의가 성립한다. 두 영상 중 어느 하나의 설명으로 충분하다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q024",
+      "status": "revise",
+      "issues": [
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "l28wWgyXof4",
+          "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+          "start_ms": 482000,
+          "end_ms": 496200,
+          "reference": "영상의 노이즈 캔슬링 이어폰은 외부 소리를 감지해 파형을 거꾸로 뒤집은 소리를 낸다. 두 음파가 간섭하면서 외부 소리가 상쇄된다.",
+          "facts": [
+            {
+              "fact": "영상의 노이즈 캔슬링 이어폰은 외부 소리를 감지해 파형을 거꾸로 뒤집은 소리를 낸다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 117,
+                  "start_ms": 482360,
+                  "end_ms": 486240,
+                  "text": "노이즈 캔슬링 이어폰 소리가 파동이잖아요.",
+                  "outside": false
+                },
+                {
+                  "index": 118,
+                  "start_ms": 486680,
+                  "end_ms": 492920,
+                  "text": "재민 교수님이 말씀하신 대로 이렇게 오는 거를 얘가 감지를 해 가지고 거꾸로 그대로 내는 거예요.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "두 음파가 간섭하면서 외부 소리가 상쇄된다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 118,
+                  "start_ms": 486680,
+                  "end_ms": 492920,
+                  "text": "재민 교수님이 말씀하신 대로 이렇게 오는 거를 얘가 감지를 해 가지고 거꾸로 그대로 내는 거예요.",
+                  "outside": false
+                },
+                {
+                  "index": 119,
+                  "start_ms": 492920,
+                  "end_ms": 496240,
+                  "text": "그러면은 외부 소리가 간섭 현상으로 차단이 되는 거죠.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "이어폰 예시로 질문의 원리를 설명할 수 있다. 같은 진폭과 귀에서의 중첩을 별도 조건으로 요구하지 않는다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q031",
+      "status": "revise",
+      "issues": [
+        "필수 범위 과다",
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "0RCkKrm8Hgw",
+          "video_id": "08756e31-bb45-4d6f-8a85-09b983e5160c",
+          "start_ms": 137400,
+          "end_ms": 140680,
+          "reference": "RAG는 환각을 줄여 주지만 완전히 없애지는 못한다. 올바른 자료를 찾아도 맥락을 잘못 이해하면 틀린 답을 낼 수 있다.",
+          "facts": [
+            {
+              "fact": "RAG는 환각을 줄여 주지만 완전히 없애지는 못한다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 49,
+                  "start_ms": 137400,
+                  "end_ms": 140680,
+                  "text": "렉이 환각을 완전히 없애 주는 건 아닙니다.",
+                  "outside": false
+                },
+                {
+                  "index": 51,
+                  "start_ms": 146320,
+                  "end_ms": 150360,
+                  "text": "줄여 준다이지 없앤다가 아니라는 점 꼭 기억해 두세요.",
+                  "outside": true
+                }
+              ]
+            },
+            {
+              "fact": "올바른 자료를 찾아도 맥락을 잘못 이해하면 틀린 답을 낼 수 있다.",
+              "required": false,
+              "evidence": [
+                {
+                  "index": 50,
+                  "start_ms": 140720,
+                  "end_ms": 146240,
+                  "text": "올바른 자료를 가져와도 맥락을 잘못 이해하면 여전히 틀린 답을 낼 수 있어요.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "49의 ‘렉’은 5~6의 검색 증강 생성과 대조했다. 50의 가능성을 확정으로 바꾼 추출문과 검색 순위 관련 필수 판정을 제외했다. 오디오 교정은 하지 않았다.",
+          "outside_required": true
+        }
+      ]
+    },
+    {
+      "qid": "q044",
+      "status": "revise",
+      "issues": [
+        "초안 설명 누락",
+        "초안 과장"
+      ],
+      "variants": [
+        {
+          "v": "ThLhm_zJBnY",
+          "video_id": "ee818d86-5960-4e82-93b1-bcbf9790eadf",
+          "start_ms": 762000,
+          "end_ms": 768600,
+          "reference": "출연자는 이번 단기 국채 매입을 양적완화의 시작으로 보지 않았다. 단기 자금이 부족해진 시장에 유동성을 공급해 지급준비금을 충분히 유지하고 은행 간 금리를 목표 범위 안에서 조절하려는 조치라고 설명했다.",
+          "facts": [
+            {
+              "fact": "출연자는 이번 단기 국채 매입을 양적완화의 시작으로 보지 않았다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 64,
+                  "start_ms": 762000,
+                  "end_ms": 767320,
+                  "text": "예예 그럼 이걸 QE 이거 시작됐다 이렇게 볼 수도 있나요?",
+                  "outside": false
+                },
+                {
+                  "index": 65,
+                  "start_ms": 767440,
+                  "end_ms": 768600,
+                  "text": "아 그거는 아닙니다.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "단기 자금이 부족해진 시장에 유동성을 공급해 지급준비금을 충분히 유지하고 은행 간 금리를 목표 범위 안에서 조절하려는 조치라고 설명했다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 21,
+                  "start_ms": 261399,
+                  "end_ms": 274600,
+                  "text": "최근에 단기 금융 시장에서 금리가 상승했다는 점을 감안해서 단기 미국 국채를 매입하기로 결정을 했고 이로써 충분한 지급 준비금을 유지하겠다 라고 언급했습니다.",
+                  "outside": true
+                },
+                {
+                  "index": 31,
+                  "start_ms": 363680,
+                  "end_ms": 384040,
+                  "text": "그리고 지급 준비금 및 현재 단기 금융 시장에 대해 우려하고 있는지에 대해서는 예상보다 단기 금융 시장이 타이트해져서 단기 국채를 매입하기로 결정했고 지급 증금이 즉 지급 준비금이 조금 줄어든 상황에서 유동성을 공급할 예정이다라고 얘기를 했습니다.",
+                  "outside": true
+                },
+                {
+                  "index": 68,
+                  "start_ms": 777560,
+                  "end_ms": 799800,
+                  "text": "예 그 3.5에서 3.75%를 유지를 하기 위해서 아 은행 간에 아 빌려주고 빌리는 금리를 자기네 자체 유동성을 통해서 조절을 하는데 아 최근에 단기 시장에 단기 금융 시장에 자금이 좀 모자라다 보니까 어떤 때 보면은 그 상단을 올라가는 듯 때가 있어요.",
+                  "outside": true
+                },
+                {
+                  "index": 69,
+                  "start_ms": 800080,
+                  "end_ms": 806280,
+                  "text": "아 그러면 돈을 좀 풀어 가지고 아 금리를 그 범위 안에 있도록 어 낮추는 역할을 합니다.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "21과 31의 지급준비금 목적을 보완했다. 68은 상단 초과를 단정하지 않는다. 6·22의 400억과 70의 약 450억은 충돌하므로 금액은 채점에서 제외한다.",
+          "outside_required": true
+        }
+      ]
+    },
+    {
+      "qid": "q048",
+      "status": "revise",
+      "issues": [
+        "필수 범위 과다"
+      ],
+      "variants": [
+        {
+          "v": "ThLhm_zJBnY",
+          "video_id": "ee818d86-5960-4e82-93b1-bcbf9790eadf",
+          "start_ms": 1236360,
+          "end_ms": 1275080,
+          "reference": "오라클이 보유 지분 일부를 팔아 얻은 일회성 처분이익이 주당순이익에 상당 부분 반영돼 증가폭이 커 보였다. 이 처분이익은 세전 27억 달러였다.",
+          "facts": [
+            {
+              "fact": "오라클이 보유 지분 일부를 팔아 얻은 일회성 처분이익이 주당순이익에 상당 부분 반영돼 증가폭이 커 보였다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 85,
+                  "start_ms": 1236360,
+                  "end_ms": 1275080,
+                  "text": "그리고 EPS 같은 경우도 어 EPS 같은 경우는 그 컨센서스가 1.64 불이었는데 2.26 불 나오면서 YY로 54% 는 것처럼 보이지만 오라클이 보유한 일부 지분 매각에 의한 지분 처분 이익으로 인해서 세전으로 2.7 빌리언 달러가 증가를 했는데 그 부분이 EPS도 일부 반영된 거로 보면은 YY로 54% 증가했지만 일회성 이익이 상당히 반영됐다라고 보시면 될 것 같습니다.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "이 처분이익은 세전 27억 달러였다.",
+              "required": false,
+              "evidence": [
+                {
+                  "index": 85,
+                  "start_ms": 1236360,
+                  "end_ms": 1275080,
+                  "text": "그리고 EPS 같은 경우도 어 EPS 같은 경우는 그 컨센서스가 1.64 불이었는데 2.26 불 나오면서 YY로 54% 는 것처럼 보이지만 오라클이 보유한 일부 지분 매각에 의한 지분 처분 이익으로 인해서 세전으로 2.7 빌리언 달러가 증가를 했는데 그 부분이 EPS도 일부 반영된 거로 보면은 YY로 54% 증가했지만 일회성 이익이 상당히 반영됐다라고 보시면 될 것 같습니다.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "85의 예상치 대비 차이와 증가율 54%를 혼동하지 않는다. 83의 조정 영업이익 증가율은 원인이 아니다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q053",
+      "status": "revise",
+      "issues": [
+        "추출 누락",
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "KPwqcNwU7r8",
+          "video_id": "059d76d8-0dca-44bf-b9ab-ae82219bc629",
+          "start_ms": 1095000,
+          "end_ms": 1104560,
+          "reference": "영상에서 설명한 초신성 폭발은 별이 안쪽 압력으로 폭탄처럼 터지는 현상이 아니다. 별이 먼저 붕괴한 뒤 그 반동으로 물질을 사방으로 튕겨 내보내는 과정이다.",
+          "facts": [
+            {
+              "fact": "영상에서 설명한 초신성 폭발은 별이 안쪽 압력으로 폭탄처럼 터지는 현상이 아니다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 127,
+                  "start_ms": 1078360,
+                  "end_ms": 1092760,
+                  "text": "그래서 많은 분들이 별의 폭발과 관련해서도 크게 오해하고 있는 것 중에 하나가 있는데 보통 별의 폭발을 가만히 있던 별이 폭탄 터지듯이 안에서 강한 압력으로 밀어내서 터지는 것이다라고 생각하고 있더라고요.",
+                  "outside": true
+                },
+                {
+                  "index": 128,
+                  "start_ms": 1093040,
+                  "end_ms": 1094520,
+                  "text": "하지만 그런 것은 아닙니다.",
+                  "outside": true
+                }
+              ]
+            },
+            {
+              "fact": "별이 먼저 붕괴한 뒤 그 반동으로 물질을 사방으로 튕겨 내보내는 과정이다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 129,
+                  "start_ms": 1095000,
+                  "end_ms": 1104560,
+                  "text": "정확하게 말하면 한 번 붕괴했던 별이 그 반동으로 사방으로 물질을 튕겨 내보내는 과정, 그것이 실제 별의 폭발이라고 볼 수 있겠죠.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "추출문에 내부 압력 폭발설의 명시적 부정이 없다. 124~129의 설명을 중심부와 바깥층으로 세분하지 않는다.",
+          "outside_required": true
+        }
+      ]
+    },
+    {
+      "qid": "q055",
+      "status": "revise",
+      "issues": [
+        "추출 누락",
+        "필수 범위 과다",
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "KPwqcNwU7r8",
+          "video_id": "059d76d8-0dca-44bf-b9ab-ae82219bc629",
+          "start_ms": 1532280,
+          "end_ms": 1560000,
+          "reference": "LIGO는 끝에 거울이 있는 두 방향의 경로로 레이저를 쏜다. 두 빛이 같은 거리를 가면 파형이 일치하지만 중력파로 경로 길이에 차이가 생기면 파형이 어긋나므로 이 변화로 중력파를 감지한다.",
+          "facts": [
+            {
+              "fact": "LIGO는 끝에 거울이 있는 두 방향의 경로로 레이저를 쏜다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 183,
+                  "start_ms": 1532280,
+                  "end_ms": 1537920,
+                  "text": "이 기다란 4km 길이를 따라서 양쪽 방향으로 레이저를 발사합니다.",
+                  "outside": false
+                },
+                {
+                  "index": 184,
+                  "start_ms": 1538160,
+                  "end_ms": 1541440,
+                  "text": "그리고 그 끝에는 아주 매끈한 거울 장치가 있죠.",
+                  "outside": false
+                },
+                {
+                  "index": 185,
+                  "start_ms": 1541880,
+                  "end_ms": 1558000,
+                  "text": "만약 중력파가 지구를 흡수하고 지나가서 이 검출기도 약간 출렁이게 되고 레이저가 날아가는 경로에 차이가 생기게 된다면 각각의 니은 자 방향으로 날아갔던 두 레이저 빛 줄기의 파형에 약간의 어긋남이 발생하게 될 겁니다.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "두 빛이 같은 거리를 가면 파형이 일치하지만 중력파로 경로 길이에 차이가 생기면 파형이 어긋나므로 이 변화로 중력파를 감지한다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 185,
+                  "start_ms": 1541880,
+                  "end_ms": 1558000,
+                  "text": "만약 중력파가 지구를 흡수하고 지나가서 이 검출기도 약간 출렁이게 되고 레이저가 날아가는 경로에 차이가 생기게 된다면 각각의 니은 자 방향으로 날아갔던 두 레이저 빛 줄기의 파형에 약간의 어긋남이 발생하게 될 겁니다.",
+                  "outside": false
+                },
+                {
+                  "index": 186,
+                  "start_ms": 1558400,
+                  "end_ms": 1567200,
+                  "text": "만약 중력파가 출렁이지 않았다면 모두 정확히 똑같은 거리를 날아온 빛을 보게 될 것이고 파형은 정확하게 일치해야 되겠죠.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "추출문에서 186의 기준 파형 설명이 빠졌다. 185의 ‘지구를 흡수’는 전사 오류가 의심된다. 187~188로 경로 차이를 확인했다. 빛의 세기로 변환하는 단계는 자막에 없다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q060",
+      "status": "revise",
+      "issues": [
+        "필수 범위 과다"
+      ],
+      "variants": [
+        {
+          "v": "OcCo1gzU1bU",
+          "video_id": "0c9dc3c3-3376-472e-801a-392506d9feaf",
+          "start_ms": 267000,
+          "end_ms": 281000,
+          "reference": "수원은 서울을 방어하려고 남쪽에서 올라오는 국군 병력의 집결지였다. 북한 제2군단은 수원을 먼저 점령해 서울을 포위하고 증원군을 차단하려 했다.",
+          "facts": [
+            {
+              "fact": "수원은 서울을 방어하려고 남쪽에서 올라오는 국군 병력의 집결지였다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 53,
+                  "start_ms": 265760,
+                  "end_ms": 267040,
+                  "text": "그들의 목표는 수원.",
+                  "outside": false
+                },
+                {
+                  "index": 54,
+                  "start_ms": 267160,
+                  "end_ms": 273600,
+                  "text": "당시 기습 당한 국군은 서울을 사수하려 남쪽에서 부랴부랴 병력을 올려보내고 있었습니다.",
+                  "outside": false
+                },
+                {
+                  "index": 55,
+                  "start_ms": 273680,
+                  "end_ms": 276000,
+                  "text": "그들의 집결지가 바로 수원이었죠.",
+                  "outside": false
+                },
+                {
+                  "index": 56,
+                  "start_ms": 276160,
+                  "end_ms": 281320,
+                  "text": "북한 2군단은 그걸 노려서 수원를 국군보다 먼저 접수하고자 했습니다.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "북한 제2군단은 수원을 먼저 점령해 서울을 포위하고 증원군을 차단하려 했다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 56,
+                  "start_ms": 276160,
+                  "end_ms": 281320,
+                  "text": "북한 2군단은 그걸 노려서 수원를 국군보다 먼저 접수하고자 했습니다.",
+                  "outside": false
+                },
+                {
+                  "index": 59,
+                  "start_ms": 300320,
+                  "end_ms": 306200,
+                  "text": "이들이 국군보다 먼저 도달하면 서울은 위아래로 포위되고 증원군마저 차단됩니다.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "59가 선점의 효과를 설명한다. 52의 다른 군단 역할과 60의 최종 전쟁 목표까지 요구하지 않는다.",
+          "outside_required": true
+        }
+      ]
+    },
+    {
+      "qid": "q061",
+      "status": "revise",
+      "issues": [],
+      "variants": [
+        {
+          "v": "OcCo1gzU1bU",
+          "video_id": "0c9dc3c3-3376-472e-801a-392506d9feaf",
+          "start_ms": 386000,
+          "end_ms": 397480,
+          "reference": "춘천 옥산포에서 국군 제6사단 대전차포 중대 심일 소위는 북한군의 진격을 막으려고 특공대를 꾸렸다. 특공대는 수류탄과 화염병으로 북한군 자주포 두 대를 파괴했다.",
+          "facts": [
+            {
+              "fact": "춘천 옥산포에서 국군 제6사단 대전차포 중대 심일 소위는 북한군의 진격을 막으려고 특공대를 꾸렸다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 75,
+                  "start_ms": 372400,
+                  "end_ms": 380000,
+                  "text": "제2군단에서 춘천으로 진격하던 북한군 2사단은 SU-76 자주포 열 대를 앞세우고 밀어붙였습니다.",
+                  "outside": true
+                },
+                {
+                  "index": 76,
+                  "start_ms": 380080,
+                  "end_ms": 385920,
+                  "text": "국군 방어선은 순식간에 돌파, 계획대로 가나 싶었지만 옥산포에서 변수가 터졌습니다.",
+                  "outside": true
+                },
+                {
+                  "index": 77,
+                  "start_ms": 386000,
+                  "end_ms": 397480,
+                  "text": "국군 6사단 대전차포 중대 심일 소위가 이들을 반드시 막아야 한다는 걸 간파하고 특공대를 꾸려서 수류탄 화염병 육탄 공격으로 북한 자주포를 파괴해 버린 것이죠.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "특공대는 수류탄과 화염병으로 북한군 자주포 두 대를 파괴했다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 77,
+                  "start_ms": 386000,
+                  "end_ms": 397480,
+                  "text": "국군 6사단 대전차포 중대 심일 소위가 이들을 반드시 막아야 한다는 걸 간파하고 특공대를 꾸려서 수류탄 화염병 육탄 공격으로 북한 자주포를 파괴해 버린 것이죠.",
+                  "outside": false
+                },
+                {
+                  "index": 78,
+                  "start_ms": 397520,
+                  "end_ms": 398680,
+                  "text": "그것도 두 대나요.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "인물의 전투 행위를 묻는 것으로 해석했다. 75의 선두 10대와 78의 파괴 2대를 구분한다. 79 이후의 전황은 선택 사항이다.",
+          "outside_required": true
+        }
+      ]
+    },
+    {
+      "qid": "q073",
+      "status": "revise",
+      "issues": [
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "e9FyjaM0lLs",
+          "video_id": "d4b6bfa6-c739-48de-a120-26a51e45aec2",
+          "start_ms": 92200,
+          "end_ms": 99680,
+          "reference": "영상에서는 화웨이 트리플 폴더폰에 쓰인 기술이 100% 중국 기술이라고 설명한다. CPU와 메모리, GPU, 디스플레이를 예로 든다.",
+          "facts": [
+            {
+              "fact": "영상에서는 화웨이 트리플 폴더폰에 쓰인 기술이 100% 중국 기술이라고 설명한다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 11,
+                  "start_ms": 92200,
+                  "end_ms": 99680,
+                  "text": "그래서 요즘은 제가 놀랐던 거는 요번에 나오는 트리플 폴더 폰에 보면 100% 중국 기술이거든요.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "CPU와 메모리, GPU, 디스플레이를 예로 든다.",
+              "required": false,
+              "evidence": [
+                {
+                  "index": 12,
+                  "start_ms": 99960,
+                  "end_ms": 115600,
+                  "text": "거기에 들어가는 CPU, 메모리, GPU, 모든 것들이 다 중국 기술로 돼 있고 디스플레이까지 근데 접으면 삼성 폰만 해지는 화웨이가 얘기한 트리플 폴더 폰을 내놓은 이유는 우리는 하이엔드로 간다.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "249의 출연자 소개로 11의 화자를 단정할 수 없다. 제조 장소나 조사로 확인한 부품 비율로 확대하지 않는다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q088",
+      "status": "keep",
+      "issues": [],
+      "variants": [
+        {
+          "v": "BHCSL_ZifI0",
+          "video_id": "e568c5b3-44e8-49df-a6ac-a76322b844b4",
+          "start_ms": 69560,
+          "end_ms": 78520,
+          "reference": "사용자 테이블에 1억 명의 사용자가 있고 페이지당 약 100개 행이 들어가 총 100만 페이지가 될 때, SSD에서 RAM으로의 왕복 1회가 약 100마이크로초 걸리므로 원하는 항목을 찾는 데 최악의 경우 100초가 걸린다. 다만 실제로는 프리페칭(prefetching)과 기타 데이터베이스 최적화가 있어 3~5초에 가깝게 줄어들 수 있다.",
+          "facts": [
+            {
+              "fact": "단순 계산상 최악의 경우 약 100초다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 12,
+                  "start_ms": 61240,
+                  "end_ms": 69200,
+                  "text": "To illustrate this, if we had a 100 million users in our user table and each page, as I said, has maybe about a 100 rows, then that's a million of these pages.",
+                  "outside": true
+                },
+                {
+                  "index": 13,
+                  "start_ms": 69560,
+                  "end_ms": 78520,
+                  "text": "Now, each round trip from SSD to RAM is about 100 microseconds and so that's a 100 seconds in the worst case for us to find the item that we're looking for.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "프리페칭 등 최적화를 적용하면 약 3~5초까지 줄어들 수 있다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 14,
+                  "start_ms": 79280,
+                  "end_ms": 85800,
+                  "text": "Now it's worth noting that in reality there's prefetching and there's other database optimizations that we probably actually get this down closer to 3 to 5 seconds.",
+                  "outside": true
+                }
+              ]
+            },
+            {
+              "fact": "페이지당 약 100행, 100만 페이지, 왕복당 약 100마이크로초를 가정한다.",
+              "required": false,
+              "evidence": [
+                {
+                  "index": 12,
+                  "start_ms": 61240,
+                  "end_ms": 69200,
+                  "text": "To illustrate this, if we had a 100 million users in our user table and each page, as I said, has maybe about a 100 rows, then that's a million of these pages.",
+                  "outside": true
+                },
+                {
+                  "index": 13,
+                  "start_ms": 69560,
+                  "end_ms": 78520,
+                  "text": "Now, each round trip from SSD to RAM is about 100 microseconds and so that's a 100 seconds in the worst case for us to find the item that we're looking for.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "13의 최악 조건과 14의 최적화 적용 추정을 구별한다. 실측 시간이 아니다.",
+          "outside_required": true
+        }
+      ]
+    },
+    {
+      "qid": "q090",
+      "status": "keep",
+      "issues": [
+        "추출 누락",
+        "필수 범위 과다",
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "BHCSL_ZifI0",
+          "video_id": "e568c5b3-44e8-49df-a6ac-a76322b844b4",
+          "start_ms": 342360,
+          "end_ms": 346760,
+          "reference": "B-tree는 1차원 데이터에는 매우 뛰어나지만 위도·경도와 같은 2차원 데이터에는 적합하지 않기 때문입니다. 위도와 경도 범위 조건으로 조회하면 각 축에 해당하는 긴 띠(long strips) 데이터를 모두 가져와 메모리에 올린 뒤, 실제로 원하는 중간 교차 영역을 얻기 위해 상당히 비용이 큰 병합(merge)을 수행해야 합니다.",
+          "facts": [
+            {
+              "fact": "B-tree는 1차원에 적합하지만 위도와 경도는 2차원이다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 60,
+                  "start_ms": 342360,
+                  "end_ms": 346760,
+                  "text": "So, B-trees really excel at one-dimensional data, but not two-dimensional data like this.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "두 축에 걸친 긴 띠 모양의 후보를 각각 메모리로 가져와 겹치는 부분을 찾는 병합 비용이 크다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 62,
+                  "start_ms": 348880,
+                  "end_ms": 358520,
+                  "text": "And so, if we look at this diagram here, that query would give us all of this data for latitude, all of this data for longitude.",
+                  "outside": true
+                },
+                {
+                  "index": 63,
+                  "start_ms": 358760,
+                  "end_ms": 366760,
+                  "text": "And then we're gonna load both of those things into memory and then do a fairly expensive merge until we get this middle area, which is what we actually care about.",
+                  "outside": true
+                },
+                {
+                  "index": 64,
+                  "start_ms": 367320,
+                  "end_ms": 371400,
+                  "text": "And so, we still needed to get each of these long strips, pull them into memory, and do the merge.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "추출문은 2차원에 부적합하다는 결론을 명시하지 않고 도형 방향을 추가했다. 60만으로는 병합 비용이 설명되지 않는다. 직사각형의 형태나 대안 인덱스는 필수 조건에서 뺐다.",
+          "outside_required": true
+        }
+      ]
+    },
+    {
+      "qid": "q103",
+      "status": "revise",
+      "issues": [
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "eU-h4EY5tBI",
+          "video_id": "2b2c0af0-77b0-445c-b9fd-62df16171326",
+          "start_ms": 152000,
+          "end_ms": 174000,
+          "reference": "TCP는 양쪽이 준비됐는지 삼방향 핸드셰이크로 확인한다. 클라이언트가 연결을 요청하고 서버의 답을 받기까지 한 번 왕복하며, 이어서 클라이언트가 확인을 보낸다.",
+          "facts": [
+            {
+              "fact": "TCP는 양쪽이 준비됐는지 삼방향 핸드셰이크로 확인한다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 27,
+                  "start_ms": 152480,
+                  "end_ms": 157200,
+                  "text": "그러려면 먼저 양쪽이 서로 준비됐다는 걸 확인해야 해요.",
+                  "outside": false
+                },
+                {
+                  "index": 28,
+                  "start_ms": 157480,
+                  "end_ms": 160440,
+                  "text": "이걸 삼방향 핸드셰이크라고 불러요.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "클라이언트가 연결을 요청하고 서버의 답을 받기까지 한 번 왕복하며, 이어서 클라이언트가 확인을 보낸다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 29,
+                  "start_ms": 160880,
+                  "end_ms": 169000,
+                  "text": "클라이언트가 연결하자고 보내고 서버가 좋다고 답하고 클라이언트가 확인했다고 한 번 더 보내죠.",
+                  "outside": false
+                },
+                {
+                  "index": 30,
+                  "start_ms": 169800,
+                  "end_ms": 173920,
+                  "text": "중요한 건 이 과정에 한 번의 왕복이 든다는 거예요.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "마지막 확인 후 추가 응답을 기다리지 않는다는 문장은 발언에 없어 제외했다. 요청 전이라는 31은 부가 설명이다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q110",
+      "status": "revise",
+      "issues": [
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "2OC9dAA7sXc",
+          "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+          "start_ms": 1408560,
+          "end_ms": 1430720,
+          "reference": "매우 약한 빛의 세기를 광자 수로 나타내면 광자가 세 개, 두 개, 한 개, 영 개처럼 줄어 밝기가 연속적인 직선 대신 계단 모양으로 내려간다.",
+          "facts": [
+            {
+              "fact": "매우 약한 빛의 세기를 광자 수로 나타내면 광자가 세 개, 두 개, 한 개, 영 개처럼 줄어 밝기가 연속적인 직선 대신 계단 모양으로 내려간다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 162,
+                  "start_ms": 1408560,
+                  "end_ms": 1430720,
+                  "text": "많이 약하게 했을 때를 생각을 해 보면 이제는 빛을 점점 점점 약하게 할 때 이렇게 기울어진 직선으로 표현을 하는 게 아니라 광자 열 개, 광자 아홉 개, 광자 여덟 개, 일곱 개, 이렇게 쭉쭉쭉쭉 해서 세 개, 두 개, 한 개, 영 개, 이런 식으로 직선이 아닌 계단으로 표현이 되는 거죠.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "검출 실험과 세기 표현을 구분한다. 현상 설명을 요구한다고 해석했다. 162 자체에 계단 형태와 광자 수가 나온다. 전문 명칭이나 양자역학의 유래는 요구하지 않는다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q111",
+      "status": "hold",
+      "issues": [
+        "필수 범위 과다",
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "2OC9dAA7sXc",
+          "video_id": "1b40a81c-8b34-4bef-b486-aeb4320a1f4a",
+          "start_ms": 1012600,
+          "end_ms": 1035800,
+          "reference": "아인슈타인은 파동 관점으로 설명하기 어려웠던 광전 효과를 빛 알갱이인 광자를 가정해 설명하자고 제안했다.",
+          "facts": [
+            {
+              "fact": "아인슈타인은 파동 관점으로 설명하기 어려웠던 광전 효과를 빛 알갱이인 광자를 가정해 설명하자고 제안했다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 120,
+                  "start_ms": 1012600,
+                  "end_ms": 1015400,
+                  "text": "바로 우리가 잘 알고 있는 아인슈타인인데요.",
+                  "outside": false
+                },
+                {
+                  "index": 121,
+                  "start_ms": 1015760,
+                  "end_ms": 1034120,
+                  "text": "아인슈타인이 우리가 빛을 파동이라고 생각했을 때 이런 현상들을 설명할 수 없다면 그러면 좀 발상을 전환해서 빛이 입자라고 한다면 빛 알갱이가 존재한다라고 생각을 한다면 그럼 우리가 이 현상들을 설명할 수 있을까?",
+                  "outside": false
+                },
+                {
+                  "index": 122,
+                  "start_ms": 1034440,
+                  "end_ms": 1035800,
+                  "text": "라는 제시를 했습니다.",
+                  "outside": false
+                },
+                {
+                  "index": 123,
+                  "start_ms": 1036360,
+                  "end_ms": 1054240,
+                  "text": "네, 이렇게 광자 빛 알갱이라는 개념을 도입하면 흑체 복사 그리고 광전 효과와 같이 빛이 파동이라고 했을 때 설명할 수 없었던 현상들이 설명할 수 없었던 현상들을 예쁘게 설명할 수 있다는 걸 알게 되었습니다.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "인물의 제안을 묻는지 광전 효과의 물리적 원리까지 묻는지 결정해야 한다. 109~116과 120~123은 실험과 제안을 설명한다. 광자 하나의 흡수 조건이나 단위 면적당 광자 수는 확인되지 않는다.",
+          "outside_required": true
+        },
+        {
+          "v": "l28wWgyXof4",
+          "video_id": "949efa81-c638-4b83-8c5c-4dc02c19d483",
+          "start_ms": 375200,
+          "end_ms": 406300,
+          "reference": "아인슈타인은 빛을 입자로 가정해 보자고 제안했다. 이 가정으로 계산하자 광전 효과를 설명할 수 있었다.",
+          "facts": [
+            {
+              "fact": "아인슈타인은 빛을 입자로 가정해 보자고 제안했다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 97,
+                  "start_ms": 375200,
+                  "end_ms": 378720,
+                  "text": "아인슈타인 님께서 여기서도 또 등장을 하십니다.",
+                  "outside": false
+                },
+                {
+                  "index": 98,
+                  "start_ms": 378840,
+                  "end_ms": 389840,
+                  "text": "우리가 지금 빛이 파동이라고 생각했을 때 이러저러 한 것들을 설명을 못 하니까 그러면 빛이 입자라면 그러면 설명이 될까라고 제안을 한 거예요.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "이 가정으로 계산하자 광전 효과를 설명할 수 있었다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 99,
+                  "start_ms": 389880,
+                  "end_ms": 395320,
+                  "text": "입자라고 생각을 해서 이제 또 여러 사람들이 그러면은 한번 그런가 하고 이제 막 계산을 해 보는 거죠.",
+                  "outside": false
+                },
+                {
+                  "index": 100,
+                  "start_ms": 396000,
+                  "end_ms": 406320,
+                  "text": "진짜 입자로 가정을 하고 이러저런 수식들을 써 봤더니 아까 이 말씀드렸던 그 흑체 복사 적외선 카메라랑 이 광전 효과가 예쁘게 설명이 되는 거예요.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "87~94의 실험과 97~100의 제안 및 계산은 별도 설명으로 성립한다. 두 영상 모두 색별 광자 에너지의 정량 설명까지 요구할 근거는 부족하다. 질문 범위를 사람이 결정해야 한다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q119",
+      "status": "revise",
+      "issues": [
+        "필수 범위 과다",
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "dBxsSk9M15g",
+          "video_id": "4b2fc5bf-43f3-43a8-b264-9681675ee1bb",
+          "start_ms": 618960,
+          "end_ms": 627920,
+          "reference": "트럼프가 롤모델로 삼은 인물은 미국 제25대 대통령 윌리엄 매킨리다. 매킨리는 빠르게 성장하던 미국 산업을 보호하려고 높은 관세를 부과했다.",
+          "facts": [
+            {
+              "fact": "트럼프가 롤모델로 삼은 인물은 미국 제25대 대통령 윌리엄 매킨리다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 121,
+                  "start_ms": 618960,
+                  "end_ms": 627920,
+                  "text": "그리고 아시다시피 트럼프 대통령이 특히 좋아하고 또 롤모델로 삼는 윌리엄 매킨리 제 25대 대통령이 이 시기의 대통령입니다.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "매킨리는 빠르게 성장하던 미국 산업을 보호하려고 높은 관세를 부과했다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 122,
+                  "start_ms": 628040,
+                  "end_ms": 634800,
+                  "text": "급속도로 성장하는 미국의 산업을 보호하기 위해서 관세를 어마어마하게 부과했었던 대통령으로 유명하죠.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "116~117의 시작 연도는 화자의 설명이므로 트럼프의 직접 발언으로 돌리지 않는다. 인물과 관세 정책의 관계를 묻는 것으로 해석했다. 122가 보호 목적을 밝힌다. 123의 황금 시대 해석은 출연자의 추론이다.",
+          "outside_required": true
+        }
+      ]
+    },
+    {
+      "qid": "q121",
+      "status": "revise",
+      "issues": [
+        "추출 누락",
+        "필수 범위 과다"
+      ],
+      "variants": [
+        {
+          "v": "LN1hr80NyX4",
+          "video_id": "9121689e-3d65-4e18-b15c-a6061deaa9ca",
+          "start_ms": 459480,
+          "end_ms": 484000,
+          "reference": "정자새 수컷은 나뭇가지 등으로 움막 같은 집을 짓고 암컷은 집을 얼마나 잘 지었는지 평가한다. 수컷은 집을 장식하기도 한다.",
+          "facts": [
+            {
+              "fact": "정자새 수컷은 나뭇가지 등으로 움막 같은 집을 짓고 암컷은 집을 얼마나 잘 지었는지 평가한다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 141,
+                  "start_ms": 473160,
+                  "end_ms": 480960,
+                  "text": "그러니까 이제 나뭇가지 같은 걸로 이렇게 움막처럼 만들기도 하고 뭐 그래 갖고 그걸 이제 암컷들이 나중에 와서 평가.",
+                  "outside": false
+                },
+                {
+                  "index": 142,
+                  "start_ms": 481120,
+                  "end_ms": 483760,
+                  "text": "집을 얼마나 잘 지었나를 평가하는 거예요.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "수컷은 집을 장식하기도 한다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 143,
+                  "start_ms": 483800,
+                  "end_ms": 488040,
+                  "text": "근데 그걸로 끝이 나는 게 아니라 그 집을 또 장식을 해요.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "추출기는 장식 사례를 나열하고 143의 일반 행동을 별도 사실로 뽑지 않았다. 파란 물건과 꽃 중 어느 것도 필수 사례로 지정하지 않는다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q135",
+      "status": "keep",
+      "issues": [],
+      "variants": [
+        {
+          "v": "zUprrVIZgJs",
+          "video_id": "de54a880-0390-4a82-9d5b-b5e75c6995c4",
+          "start_ms": 610920,
+          "end_ms": 614840,
+          "reference": "엔비디아가 2028년에 내놓을 예정인 새로운 GPU 아키텍처의 이름은 파인만입니다.",
+          "facts": [
+            {
+              "fact": "2028년 출시 예정으로 소개된 아키텍처는 파인만이다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 119,
+                  "start_ms": 610920,
+                  "end_ms": 614840,
+                  "text": "2028년에는 또 다시 새로운 GPU 아키텍처인 파인만을 내놓을 예정입니다.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "119의 예정 시점과 이름만 요구한다. 출시 확정으로 바꾸지 않는다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q153",
+      "status": "keep",
+      "issues": [],
+      "variants": [
+        {
+          "v": "osv2csoHVAo",
+          "video_id": "1273037b-66a6-4a79-9da5-315fa530db04",
+          "start_ms": 540200,
+          "end_ms": 546400,
+          "reference": "ChatGPT에서 리즌을 클릭하고 질문하면 내부적으로 LLM 자체가 질문을 주고받는 과정을 여러 번 반복합니다. 그 결과 더 깊이 있고 더 좋은 답을 줄 수 있다는 장점이 있지만, 응답이 더 오래 걸리고 꽤 많이 느려지기도 하며 AI 에이전트를 만든 입장에서는 비용 부담도 더 늘어난다는 단점이 있습니다.",
+          "facts": [
+            {
+              "fact": "더 깊이 있는 답을 얻을 수 있으나 응답이 느려진다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 77,
+                  "start_ms": 540200,
+                  "end_ms": 546400,
+                  "text": "그래서 더 깊이 있는 더 좋은 답을 줄 수 있다라는 게 장점이고 단점은 느려집니다.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "에이전트를 만드는 사람의 비용 부담도 늘 수 있다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 79,
+                  "start_ms": 548200,
+                  "end_ms": 553480,
+                  "text": "AI 에이전트를 만든 입장에서는 당연히 비용에 대한 부담도 더 늘어나겠죠.",
+                  "outside": true
+                }
+              ]
+            },
+            {
+              "fact": "ChatGPT의 리즌 기능에서 내부적으로 질문을 주고받는 예를 든다.",
+              "required": false,
+              "evidence": [
+                {
+                  "index": 74,
+                  "start_ms": 526880,
+                  "end_ms": 529080,
+                  "text": "지금 보시는 건 ChatGPT인데요.",
+                  "outside": true
+                },
+                {
+                  "index": 75,
+                  "start_ms": 529160,
+                  "end_ms": 533400,
+                  "text": "그래서 요 리즌을 클릭을 하고 질문을 하면은 더 오래 걸립니다.",
+                  "outside": true
+                },
+                {
+                  "index": 76,
+                  "start_ms": 533440,
+                  "end_ms": 540000,
+                  "text": "그래서 내부적으로 LLM 자체가 질문을 하고 받고 하고 받고 요거를 여러 번 반복을 하게 돼요.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "77의 답변 깊이와 지연에 79의 에이전트 개발자 비용을 포함한다. 사용자 요금으로 바꾸지 않는다.",
+          "outside_required": true
+        }
+      ]
+    },
+    {
+      "qid": "q157",
+      "status": "revise",
+      "issues": [],
+      "variants": [
+        {
+          "v": "osv2csoHVAo",
+          "video_id": "1273037b-66a6-4a79-9da5-315fa530db04",
+          "start_ms": 2094000,
+          "end_ms": 2107200,
+          "reference": "이 실습에서 동작을 확인하는 데에는 약 10~20에포크면 충분하다고 설명한다.",
+          "facts": [
+            {
+              "fact": "이 실습에서 동작을 확인하는 데에는 약 10~20에포크면 충분하다고 설명한다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 392,
+                  "start_ms": 2094040,
+                  "end_ms": 2101480,
+                  "text": "여기서는 에포크를 100번을 돌렸는데 제가 해 보고 나니까 100번씩까지는 할 필요 없을 거 같아요.",
+                  "outside": false
+                },
+                {
+                  "index": 393,
+                  "start_ms": 2101560,
+                  "end_ms": 2104200,
+                  "text": "뭐 한 열 번, 스무 번 정도만 해도 아 이게 되네?",
+                  "outside": false
+                },
+                {
+                  "index": 394,
+                  "start_ms": 2104320,
+                  "end_ms": 2107200,
+                  "text": "이게 진짜 되는구나 정도는 확인을 하실 수 있을 거 같습니다.",
+                  "outside": false
+                }
+              ]
+            }
+          ],
+          "reason": "392~394의 대략적인 범위를 채택한다. 413~414의 약 10회는 이 범위에 들어가며 학습 성능 보장 조건이 아니다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q163",
+      "status": "revise",
+      "issues": [
+        "초안 설명 누락"
+      ],
+      "variants": [
+        {
+          "v": "q_yk3oV14hE",
+          "video_id": "0249d708-8b7c-4b35-866c-ef845eb36249",
+          "start_ms": 328000,
+          "end_ms": 337360,
+          "reference": "이 예시에서 이벤트 루프는 한 스레드에서 여러 코루틴을 번갈아 실행한다. time.sleep은 이벤트 루프에 제어권을 돌려주지 않고 그 스레드를 막으므로 대기가 끝날 때까지 다른 작업으로 넘어갈 수 없다.",
+          "facts": [
+            {
+              "fact": "이 예시에서 이벤트 루프는 한 스레드에서 여러 코루틴을 번갈아 실행한다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 39,
+                  "start_ms": 180720,
+                  "end_ms": 185840,
+                  "text": "We have one thread and the event loop basically switches between the coroutines.",
+                  "outside": true
+                }
+              ]
+            },
+            {
+              "fact": "time.sleep은 이벤트 루프에 제어권을 돌려주지 않고 그 스레드를 막으므로 대기가 끝날 때까지 다른 작업으로 넘어갈 수 없다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 67,
+                  "start_ms": 328000,
+                  "end_ms": 337360,
+                  "text": "If I say time.sleep delay instead of asyncio.sleep delay, this doesn't work anymore because now I'm never returning control back to the event loop.",
+                  "outside": false
+                },
+                {
+                  "index": 68,
+                  "start_ms": 337440,
+                  "end_ms": 346280,
+                  "text": "I now basically say there is some downtime, but since we're not using multi-threading here, what is actually happening is we're just waiting, we're blocking uh the thread.",
+                  "outside": true
+                },
+                {
+                  "index": 69,
+                  "start_ms": 346280,
+                  "end_ms": 350040,
+                  "text": "So we're just waiting for this to finish before we can move on.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "39와 68~69가 제어권을 넘기지 않을 때 다른 작업이 멈추는 이유를 설명한다. 예시의 단일 스레드 조건을 명시했다.",
+          "outside_required": true
+        }
+      ]
+    },
+    {
+      "qid": "q175",
+      "status": "revise",
+      "issues": [
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "lcjdwSY2AzM",
+          "video_id": "61c0a6f7-4ce1-450d-8dcd-5fbc7d10f8ea",
+          "start_ms": 424440,
+          "end_ms": 433880,
+          "reference": "영상에서는 우주에서 9.8 m/s²로 가속하는 로켓 안에 있는 상황을 지구 표면에 서 있는 상황과 같다고 설명한다. 이 예시는 가속 운동과 중력 작용의 등가성을 보여 준다.",
+          "facts": [
+            {
+              "fact": "영상에서는 우주에서 9.8 m/s²로 가속하는 로켓 안에 있는 상황을 지구 표면에 서 있는 상황과 같다고 설명한다.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 73,
+                  "start_ms": 424440,
+                  "end_ms": 433880,
+                  "text": "If you were stuck in a rocket in outer space accelerating at 9.8 m/s squared, then it would be the exact same as if you were standing on the surface of Earth.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "이 예시는 가속 운동과 중력 작용의 등가성을 보여 준다.",
+              "required": false,
+              "evidence": [
+                {
+                  "index": 71,
+                  "start_ms": 401680,
+                  "end_ms": 419760,
+                  "text": "We would have said, \"Oh, he's being pulled down to the ground because the gravity of the Earth is is exerting a force.\" But Einstein said, \"While that person is in motion, what we call free fall motion, they don't actually feel no gravity at all.\" So there must be some equivalence between accelerated motion and the action of gravity.",
+                  "outside": true
+                },
+                {
+                  "index": 72,
+                  "start_ms": 420160,
+                  "end_ms": 423720,
+                  "text": "So Einstein arrived at what he called the equivalence principle.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "73의 가속도 단위를 보존한다. 71~72의 등가성을 적용하되 자막에 없는 ‘국소적으로’라는 조건을 필수화하지 않는다.",
+          "outside_required": false
+        }
+      ]
+    },
+    {
+      "qid": "q186",
+      "status": "revise",
+      "issues": [
+        "추출 근거 초과"
+      ],
+      "variants": [
+        {
+          "v": "3ypo-TrNyB0",
+          "video_id": "66d06d55-322c-4db3-956c-4ae686ef36a2",
+          "start_ms": 489840,
+          "end_ms": 491880,
+          "reference": "If the other country charges a tariff, the US charges one in return. The US matches the other country's rate.",
+          "facts": [
+            {
+              "fact": "If the other country charges a tariff, the US charges one in return.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 82,
+                  "start_ms": 489840,
+                  "end_ms": 491880,
+                  "text": "If they charge us, we charge them.",
+                  "outside": false
+                }
+              ]
+            },
+            {
+              "fact": "The US matches the other country's rate.",
+              "required": true,
+              "evidence": [
+                {
+                  "index": 83,
+                  "start_ms": 491880,
+                  "end_ms": 493800,
+                  "text": "If they're 25, we're at 25.",
+                  "outside": true
+                },
+                {
+                  "index": 84,
+                  "start_ms": 493800,
+                  "end_ms": 495320,
+                  "text": "If they're at 10, we're at 10.",
+                  "outside": true
+                },
+                {
+                  "index": 85,
+                  "start_ms": 495320,
+                  "end_ms": 498960,
+                  "text": "And if they're much higher than 25, that's where we are too.",
+                  "outside": true
+                }
+              ]
+            }
+          ],
+          "reason": "82는 상호 부과를, 83~85는 같은 수준을 설명한다. 원문 예시에 없는 퍼센트 기호는 덧붙이지 않는다.",
+          "outside_required": true
+        }
+      ]
+    },
+    {
+      "qid": "q192",
+      "status": "refusal_only"
+    },
+    {
+      "qid": "q195",
+      "status": "refusal_only"
+    },
+    {
+      "qid": "q201",
+      "status": "refusal_only"
+    },
+    {
+      "qid": "q202",
+      "status": "refusal_only"
+    },
+    {
+      "qid": "q204",
+      "status": "refusal_only"
+    }
+  ]
+}
