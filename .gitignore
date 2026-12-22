@@ -265,6 +265,9 @@ artifacts/e2e/
 # Load-test runtime reports and runner state
 artifacts/load-tests/
 
+# Local RAG evaluation artifacts
+/artifacts/eval-candidates/
+
 # Local generated code explanations
 explain-diff-output/
 
