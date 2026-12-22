@@ -1,0 +1,516 @@
+{
+  "items": {
+    "q004": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q014": {
+      "정답일치": {
+        "label": "틀림",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "일부없음",
+        "reason": "사용자 확정. 청크 [2]는 급락 날짜를 언급하나 하루 사이라는 기간은 확인되지 않는다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "refused",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q022": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q024": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q031": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q044": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q048": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q053": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q055": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "reason": "사용자 확정. 간섭계라는 명칭만 제시했다면 근거가 부족했겠지만, 청크 [1]이 뒷받침하는 레이저 경로와 파형 차이의 감지 원리까지 적절히 설명했다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q060": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "reason": "사용자 확정. 청크 [2]에 춘천·홍천 점령 지연과 국군의 서울 증원 완료가 명시돼 있다. 지연 원인을 더 설명할 여지는 근거충실도 감점 사유가 아니다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q061": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q073": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "reason": "사용자 확정. 청크 [1~5]의 DB 백업 영상 제목에 조성범 전 알리바바클라우드 한국대표가 명시돼 있다. 생성 프롬프트의 제목 필드가 최초 채점 입력에서 누락됐다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q088": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q090": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q103": {
+      "정답일치": {
+        "label": "틀림",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "일부없음",
+        "reason": "사용자 확정. 거절 후 부가 사실을 설명했다. 청크 [2]에는 액티브·패시브 오픈의 이름만 나오며, 각각의 역할을 설명한 대상은 클로즈다. SYN, SYN-ACK, ACK 순서도 청크에 없다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "refused",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q110": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q111": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "일부없음",
+        "reason": "사용자 확정. 청크 [3,5]는 파형의 높이와 빛의 세기를 광자 개수로 설명하지만, 답변은 에너지가 비연속적인 값만 가진다고 설명했다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q119": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q121": {
+      "정답일치": {
+        "label": "틀림",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "일부없음",
+        "reason": "사용자 확정. 전달된 청크에서 정원사새라는 별칭을 확인할 수 없으며, 청크 [2]에는 복어 외의 구애 사례도 나온다. 정답 청크가 벡터 검색 6위로 전달되지 않은 문제는 별도로 기록했다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "refused",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q135": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q153": {
+      "정답일치": {
+        "label": "일부",
+        "reason": "사용자 확정. 정확도 향상과 연산 비용 증가는 설명했지만, 응답 속도 저하와 에이전트 개발자의 비용 부담 증가를 명확히 설명하지 못했다.",
+        "status": "reviewed"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "reason": "사용자 확정. 청크 [1,4]의 DB 백업 영상 제목에 GTC2025 리뷰가 명시돼 있고, 토큰 수와 연산량 등 부가 설명은 본문에서 확인된다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q157": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q163": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q175": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q186": {
+      "정답일치": {
+        "label": "맞음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "거절": {
+        "label": "answered",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q192": {
+      "정답일치": {
+        "label": "해당없음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "reason": "사용자 확정. 검색 자료의 주제는 청크 본문과 영상 제목에서 확인된다. 기준금리는 [3,4]의 제목에 있다. ADR-020에 따라 추가 검색을 권하는 HPA와 매니페스트 안내는 평가에서 제외했다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "refused",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q195": {
+      "정답일치": {
+        "label": "해당없음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "reason": "사용자 확정. 검색 자료의 주제와 국군 특공대의 자주포 파괴로 춘천 점령이 지연됐다는 설명은 청크에서 확인된다. 한산도 대첩과 무관한 부가 설명은 답변 관련성 개선 사례로 분리했다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "refused",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q201": {
+      "정답일치": {
+        "label": "해당없음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "reason": "사용자 확정. PostgreSQL의 힙 구조와 보조 인덱스가 가리키는 물리적 디스크 주소가 청크 [4]에 명시돼 있다. ADR-020에 따라 공식 문서 참고 권유는 평가에서 제외했다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "refused",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q202": {
+      "정답일치": {
+        "label": "해당없음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "reason": "사용자 확정. 블랙홀 자체와 강착 원반의 밝기 차이, 중력에 따른 빛의 경로 변화는 청크 [2]에서 확인된다. ADR-020에 따라 일반상대성이론 자료 추천은 평가에서 제외했다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "refused",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    },
+    "q204": {
+      "정답일치": {
+        "label": "해당없음",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      },
+      "근거충실도": {
+        "label": "충실",
+        "reason": "사용자 확정. HTTP/1.1의 요청 순서와 연결 재사용은 청크 [4], HTTP/2의 동시 요청은 청크 [2]에서 확인된다. 별도 자료를 확인하라는 안내는 평가에서 제외했다.",
+        "status": "reviewed"
+      },
+      "거절": {
+        "label": "refused",
+        "status": "agreement",
+        "reason": "세 판정 일치, AI 두 명 모두 high, 사람 보류 표시 없음"
+      }
+    }
+  },
+  "pending": [],
+  "comparison_sha256": "e05aee093dc091e3d1960aff711d85c0b036ae3078d96f31893f125b3fb1d3f9"
+}
