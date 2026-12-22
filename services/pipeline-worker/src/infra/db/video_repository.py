@@ -95,13 +95,14 @@ class VideoRepository:
             )
             return [self._to_record(model) for model in result.scalars().all()]
 
-    async def list_project_video_ids(self, project_id: UUID | str) -> list[UUID]:
-        normalized_project_id = self._normalize_uuid(project_id)
+    async def list_project_video_ids(
+        self, project_id: UUID | str, *, after_id: UUID | None, limit: int,
+    ) -> list[UUID]:
+        statement = select(VideoModel.id).where(VideoModel.project_id == self._normalize_uuid(project_id))
+        if after_id is not None:
+            statement = statement.where(VideoModel.id > after_id)
         async with self._session_factory() as session:
-            result = await session.execute(
-                select(VideoModel.id).where(VideoModel.project_id == normalized_project_id)
-            )
-            return list(result.scalars().all())
+            return list(await session.scalars(statement.order_by(VideoModel.id).limit(limit)))
 
     async def mark_project_videos_deleting(self, project_id: UUID | str) -> int:
         normalized_project_id = self._normalize_uuid(project_id)
@@ -280,6 +281,7 @@ class VideoRepository:
         failed_stage: str,
         failure_code: str | None = None,
         failure_trace_id: UUID | str | None = None,
+        expected_status: VideoStatus | None = None,
     ) -> bool:
         normalized_video_id = self._normalize_uuid(video_id)
         normalized_trace_id = (
@@ -287,15 +289,13 @@ class VideoRepository:
             if failure_trace_id is not None
             else None
         )
+        allowed = [VideoModel.id == normalized_video_id, VideoModel.status != "DELETING"]
+        if expected_status is not None:
+            allowed.append(VideoModel.status == expected_status)
         async with self._session_factory() as session:
             failed_result = await session.execute(
                 update(VideoModel)
-                .where(
-                    and_(
-                        VideoModel.id == normalized_video_id,
-                        VideoModel.status != "DELETING",
-                    )
-                )
+                .where(*allowed)
                 .values(
                     status="FAILED",
                     failed_stage=failed_stage,

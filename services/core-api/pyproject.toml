@@ -30,7 +30,7 @@ poethepoet = ">=0.32,<1.0"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]
+pythonpath = [".", "../../packages/test-support"]
 
 [tool.poe.tasks]
 test = "pytest tests -s"

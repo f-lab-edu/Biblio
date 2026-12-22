@@ -19,6 +19,7 @@ from src.infra.ai.embedding_client import EmbeddingBatchResult
 from src.infra.ai.google_stt_adapter import STTTranscriptionResult, TranscriptSegmentDTO
 from src.infra.ai.vision_adapter import MockVisionAdapter
 from src.infra.storage.client import MediaInput
+from src.schemas.messages import AssembleChunksMessage
 from src.services.transcription_artifact import TranscriptionArtifact
 
 ROOT = Path("/home/artyom9/project/Biblio-pipeline")
@@ -71,18 +72,12 @@ def settings() -> Settings:
         STT_PART_CONCURRENCY=8,
         ENRICHMENT_CONCURRENCY=4,
         EMBEDDING_CONCURRENCY=1,
-        QUEUE_VISIBILITY_TIMEOUT_SEC=12,
         STALE_PROCESSING_RECLAIM_SEC=10,
-        NORMALIZATION_QUEUE_VISIBILITY_TIMEOUT_SEC=12,
         MAX_AUDIO_DURATION_SEC=10,
-        TRANSCRIPTION_QUEUE_VISIBILITY_TIMEOUT_SEC=12,
         STT_SUBMIT_TIMEOUT_SEC=1,
         STT_OPERATION_TIMEOUT_SEC=10,
-        ENRICHMENT_QUEUE_VISIBILITY_TIMEOUT_SEC=5,
         VISION_TIMEOUT_SEC=4,
-        EMBEDDING_QUEUE_VISIBILITY_TIMEOUT_SEC=5,
         EMBEDDING_TIMEOUT_SEC=4,
-        RECOVERY_SCAN_INTERVAL_SEC=1,
         POLL_INTERVAL_SEC=0.1,
         STAGE_MAX_DELIVERY_ATTEMPTS=3,
     )
@@ -122,7 +117,7 @@ class Replay(MockVisionAdapter):
         self.scenario = scenario
         self.mapping = json.loads(checked(folder / "videos.json").read_text())
         self.sources = load_sources()
-        self.target = next(iter(self.mapping))
+        self.target = next(iter(self.mapping), None)
         self.attempts = Counter()
 
     def record(self, operation, key, **details):
@@ -240,10 +235,9 @@ class Replay(MockVisionAdapter):
         async def stop_before_assembly(coordinator, **kwargs):
             context = CURRENT.get(None)
             message = context.message if context else None
-            if (isinstance(message, bootstrap.TranscribePartMessage)
-                    and str(message.video_id) == self.target
-                    and message.part_index == self.sources[self.mapping[self.target]]["part_count"] - 1):
-                self.record("kill_after_commit", message.pipeline_run_id, index=message.part_index)
+            if isinstance(message, AssembleChunksMessage) and str(message.video_id) == self.target:
+                last_index = self.sources[self.mapping[self.target]]["part_count"] - 1
+                self.record("kill_after_commit", message.pipeline_run_id, index=last_index)
                 os.kill(os.getpid(), signal.SIGKILL)
             return await advance(coordinator, **kwargs)
 

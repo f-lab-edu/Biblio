@@ -1,5 +1,5 @@
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,3 +20,21 @@ class TransactionalPGMQPublisher:
             },
         )
         return int(result.scalar_one())
+
+    async def send_batch(
+        self,
+        session: AsyncSession,
+        queue_name: str,
+        payloads: Sequence[Mapping[str, object]],
+    ) -> list[int]:
+        result = await session.execute(
+            text("""
+                SELECT * FROM pgmq.send_batch(
+                    :queue_name,
+                    ARRAY(SELECT payload FROM jsonb_array_elements(CAST(:payloads AS jsonb))
+                          WITH ORDINALITY AS items(payload, position) ORDER BY position)
+                )
+            """),
+            {"queue_name": queue_name, "payloads": json.dumps(payloads)},
+        )
+        return [int(value) for value in result.scalars()]

@@ -1,11 +1,11 @@
+import asyncio
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
 from src.common.logging import error as log_error
 from src.common.logging import info as log_info
-from src.common.logging import warning as log_warning
-from src.infra.broker import BrokerClient, BrokerPublishError, build_message
+from src.infra.broker import BrokerClient, build_message
 from src.infra.db.admin_repository import AdminRepository, ProjectProjection
 from src.infra.db.video_repository import VideoRepository
 from src.infra.storage import MAX_UPLOAD_SIZE_BYTES, SignedUrlRequest, StorageClient
@@ -22,6 +22,9 @@ from src.schemas.video_dto import (
     BatchDeleteVideosResponse,
     DeleteVideoResponse,
     ExternalUrlVideoCreateResponse,
+    ExternalVideoBatchRequest,
+    ExternalVideoBatchResponse,
+    ExternalVideoReceipt,
     LocalFileVideoCreateRequest,
     LocalFileVideoCreateResponse,
     PlaybackUrlResponse,
@@ -33,6 +36,16 @@ from src.schemas.video_dto import (
     VideoMutationRequest,
     VideoResponse,
 )
+from src.services.external_video_ingest import (
+    DirectExternalVideoIngest,
+    ExternalVideoIngestPort,
+    ExternalVideoIngestRequest,
+    ExternalVideoIngestWriter,
+    PREPROCESS_MESSAGE_TYPE,
+    ensure_ingest_allowed,
+    ensure_project_owner,
+)
+from src.services.transactional_publish import publish_video_messages_in_session
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,11 +54,7 @@ class VideoActionResult:
     status_code: int
 
 
-@dataclass(frozen=True, slots=True)
-class VideoFailureSnapshot:
-    failed_stage: str | None
-    failure_code: str | None
-    failure_trace_id: UUID | None
+COMPLETED_UPLOAD_STATUS_CODES = {"UPLOADED": 202, "PROCESSING": 200, "READY": 200}
 
 
 class VideoService:
@@ -55,10 +64,13 @@ class VideoService:
         db_session_factory: Any,
         storage_client: StorageClient | None,
         broker_client: BrokerClient | None,
+        external_video_ingest: ExternalVideoIngestPort | None = None,
     ) -> None:
         self._db_session_factory = db_session_factory
         self._storage_client = storage_client
         self._broker_client = broker_client
+        # 주입하지 않으면 요청마다 곧바로 한 건짜리 트랜잭션으로 INSERT·발행한다.
+        self._external_video_ingest = external_video_ingest
 
     async def create_video(
         self,
@@ -69,8 +81,25 @@ class VideoService:
         project_id: UUID | None = None,
     ) -> VideoActionResult:
         self._ensure_db_session_factory()
-        self._ensure_storage_client()
 
+        video = self._pending_video(payload, requester_user_id, project_id)
+        if isinstance(payload, LocalFileVideoCreateRequest):
+            self._ensure_storage_client()
+            return await self._create_local_file_video(
+                video,
+                requester_user_id=requester_user_id,
+                project_id=project_id,
+            )
+        return await self._create_external_url_video(
+            video,
+            requester_user_id=requester_user_id,
+            project_id=project_id,
+            trace_id=trace_id,
+        )
+
+    def _pending_video(
+        self, payload: VideoCreateRequest, requester_user_id: UUID, project_id: UUID | None,
+    ) -> Video:
         video_id = uuid4()
         storage_path = self._build_storage_path(
             requester_user_id=requester_user_id,
@@ -79,7 +108,7 @@ class VideoService:
         )
         source_url = str(payload.source_url) if hasattr(payload, "source_url") else None
 
-        video = Video(
+        return Video(
             id=video_id,
             user_id=requester_user_id,
             project_id=project_id,
@@ -91,6 +120,32 @@ class VideoService:
             status="PENDING",
         )
 
+    async def create_external_batch(
+        self, payload: ExternalVideoBatchRequest, *, requester_user_id: UUID,
+    ) -> ExternalVideoBatchResponse:
+        self._ensure_db_session_factory()
+        requests = [
+            ExternalVideoIngestRequest(
+                video=self._pending_video(item, requester_user_id, payload.project_id),
+                requester_user_id=requester_user_id,
+                project_id=payload.project_id,
+                trace_id=uuid4(),
+            )
+            for item in payload.videos
+        ]
+        ids = await self._get_external_video_ingest().submit_many(requests)
+        return ExternalVideoBatchResponse(videos=[
+            ExternalVideoReceipt(video_id=video_id, trace_id=request.trace_id)
+            for video_id, request in zip(ids, requests, strict=True)
+        ])
+
+    async def _create_local_file_video(
+        self,
+        video: Video,
+        *,
+        requester_user_id: UUID,
+        project_id: UUID | None,
+    ) -> VideoActionResult:
         async with self._db_session_factory() as session:
             if project_id is not None:
                 await self._ensure_project_accepts_ingest(
@@ -102,27 +157,42 @@ class VideoService:
             await repository.add(video)
             await session.commit()
 
-        if isinstance(payload, LocalFileVideoCreateRequest):
-            signed_url = self._generate_signed_url(
-                SignedUrlRequest(
-                    object_name=storage_path,
-                    operation="upload",
-                    max_size_bytes=MAX_UPLOAD_SIZE_BYTES,
-                )
+        signed_url = await asyncio.to_thread(
+            self._generate_signed_url,
+            SignedUrlRequest(
+                object_name=video.storage_path,
+                operation="upload",
+                max_size_bytes=MAX_UPLOAD_SIZE_BYTES,
             )
-            return VideoActionResult(
-                payload=LocalFileVideoCreateResponse(
-                    video_id=video_id,
-                    status="PENDING",
-                    signed_url=signed_url.url,
-                    expires_at=signed_url.expires_at,
-                    upload_headers=signed_url.required_headers,
-                ),
-                status_code=201,
-            )
+        )
+        return VideoActionResult(
+            payload=LocalFileVideoCreateResponse(
+                video_id=video.id,
+                status="PENDING",
+                signed_url=signed_url.url,
+                expires_at=signed_url.expires_at,
+                upload_headers=signed_url.required_headers,
+            ),
+            status_code=201,
+        )
 
-        self._ensure_broker_client()
-        await self._publish_message("PREPROCESS_REQUEST", video_ids=[video_id], trace_id=trace_id)
+    async def _create_external_url_video(
+        self,
+        video: Video,
+        *,
+        requester_user_id: UUID,
+        project_id: UUID | None,
+        trace_id: UUID,
+    ) -> VideoActionResult:
+        # 영상 INSERT와 PREPROCESS_REQUEST 발행은 같은 트랜잭션에서 함께 커밋되거나 함께 취소된다.
+        video_id = await self._get_external_video_ingest().submit(
+            ExternalVideoIngestRequest(
+                video=video,
+                requester_user_id=requester_user_id,
+                project_id=project_id,
+                trace_id=trace_id,
+            )
+        )
         return VideoActionResult(
             payload=ExternalUrlVideoCreateResponse(
                 video_id=video_id,
@@ -149,27 +219,15 @@ class VideoService:
                 video_id=video_id,
                 requester_user_id=requester_user_id,
             )
-
             if video.input_type != "LOCAL_FILE":
                 raise InvalidArgumentError("Upload completion is only supported for LOCAL_FILE videos.")
-            if video.status in {"PROCESSING", "READY"}:
-                return VideoActionResult(
-                    payload=VideoCompleteResponse(video_id=video.id, status=video.status),
-                    status_code=200,
-                )
-            if video.status not in {"PENDING", "UPLOADED"}:
-                raise ConflictError("Video upload cannot be completed from the current state.")
+            if video.status != "PENDING":
+                return self._completed_upload_result(video)
+            storage_path = self._require_storage_path(video)
 
-            oversized = False
-            if video.status == "PENDING":
-                upload_size_bytes = self._get_upload_size_bytes(self._require_storage_path(video))
-                oversized = upload_size_bytes > MAX_UPLOAD_SIZE_BYTES
-
-            if video.status == "PENDING" and not oversized:
-                video.status = "UPLOADED"
-                await session.commit()
-
-        if oversized:
+        # 저장소 조회는 행 잠금 밖에서 한다.
+        size_bytes = await asyncio.to_thread(self._get_upload_size_bytes, storage_path)
+        if size_bytes > MAX_UPLOAD_SIZE_BYTES:
             await self.delete_video(
                 video_id,
                 requester_user_id=requester_user_id,
@@ -178,10 +236,38 @@ class VideoService:
             raise FileTooLargeError()
 
         self._ensure_broker_client()
-        await self._publish_message("PREPROCESS_REQUEST", video_ids=[video_id], trace_id=trace_id)
+        return await self._mark_uploaded_and_publish(video_id, trace_id=trace_id)
+
+    async def _mark_uploaded_and_publish(self, video_id: UUID, *, trace_id: UUID) -> VideoActionResult:
+        async with self._db_session_factory() as session:
+            video = await VideoRepository(session).get_by_id_for_update(video_id)
+            if video is None:
+                raise NotFoundError("Video was not found.")
+            # 동시에 들어온 다른 완료 요청이 먼저 전이했다면 다시 발행하지 않는다.
+            if video.status != "PENDING":
+                return self._completed_upload_result(video)
+            video.status = "UPLOADED"
+            await publish_video_messages_in_session(
+                session,
+                self._broker_client,
+                [build_message(PREPROCESS_MESSAGE_TYPE, video_ids=[video_id], trace_id=trace_id)],
+            )
+            await session.commit()
+
         return VideoActionResult(
             payload=VideoCompleteResponse(video_id=video_id, status="UPLOADED"),
             status_code=202,
+        )
+
+    @staticmethod
+    def _completed_upload_result(video: Video) -> VideoActionResult:
+        # UPLOADED는 상태 전이와 PREPROCESS_REQUEST가 같은 트랜잭션으로 커밋된 상태라 재발행하지 않는다.
+        status_code = COMPLETED_UPLOAD_STATUS_CODES.get(video.status)
+        if status_code is None:
+            raise ConflictError("Video upload cannot be completed from the current state.")
+        return VideoActionResult(
+            payload=VideoCompleteResponse(video_id=video.id, status=video.status),
+            status_code=status_code,
         )
 
     async def list_videos(
@@ -287,20 +373,19 @@ class VideoService:
         unique_video_ids = list(dict.fromkeys(video_ids))
         async with self._db_session_factory() as session:
             repository = VideoRepository(session)
-            videos = await repository.list_by_ids_for_user(unique_video_ids, requester_user_id)
+            videos = await repository.lock_by_ids_for_user(unique_video_ids, requester_user_id)
             if len(videos) != len(unique_video_ids):
                 raise NotFoundError("Video was not found.")
-            previous_statuses = {video.id: video.status for video in videos}
-            for video in videos:
-                if video.status != "DELETING":
+            pending = [video for video in videos if video.status != "DELETING"]
+            if pending:
+                for video in pending:
                     video.status = "DELETING"
-            await session.commit()
-
-        try:
-            await self._publish_message("DELETE_REQUEST", video_ids=unique_video_ids, trace_id=trace_id)
-        except ApiError:
-            await self._restore_video_statuses(previous_statuses)
-            raise
+                await publish_video_messages_in_session(
+                    session,
+                    self._broker_client,
+                    [build_message("DELETE_REQUEST", video_ids=[video.id for video in pending], trace_id=trace_id)],
+                )
+                await session.commit()
         return VideoActionResult(
             payload=BatchDeleteVideosResponse(video_ids=unique_video_ids, delete_requested=True),
             status_code=202,
@@ -317,30 +402,27 @@ class VideoService:
         self._ensure_broker_client()
 
         async with self._db_session_factory() as session:
+            # 행을 잠가 동시에 들어온 재시도 중 하나만 FAILED에서 전이하고 발행한다.
             _, video = await self._get_video_for_requester(
                 session,
                 video_id=video_id,
                 requester_user_id=requester_user_id,
+                for_update=True,
             )
             if video.status != "FAILED":
                 raise ConflictError("Only failed videos can be retried.")
 
-            previous_failure = VideoFailureSnapshot(
-                failed_stage=video.failed_stage,
-                failure_code=video.failure_code,
-                failure_trace_id=video.failure_trace_id,
-            )
             video.status = "PENDING"
             video.failed_stage = None
             video.failure_code = None
             video.failure_trace_id = None
+            await publish_video_messages_in_session(
+                session,
+                self._broker_client,
+                [build_message(PREPROCESS_MESSAGE_TYPE, video_ids=[video_id], trace_id=trace_id)],
+            )
             await session.commit()
 
-        try:
-            await self._publish_message("PREPROCESS_REQUEST", video_ids=[video_id], trace_id=trace_id)
-        except ApiError:
-            await self._restore_video_failure(video_id, previous_failure)
-            raise
         return VideoActionResult(
             payload=RetryVideoResponse(video_id=video_id, status="PENDING"),
             status_code=202,
@@ -400,6 +482,17 @@ class VideoService:
         if self._broker_client is None:
             raise ApiError("Broker client is not configured.")
 
+    def _get_external_video_ingest(self) -> ExternalVideoIngestPort:
+        if self._external_video_ingest is not None:
+            return self._external_video_ingest
+        self._ensure_broker_client()
+        return DirectExternalVideoIngest(
+            ExternalVideoIngestWriter(
+                db_session_factory=self._db_session_factory,
+                broker_client=self._broker_client,
+            )
+        )
+
     def _get_upload_size_bytes(self, object_name: str) -> int:
         metadata = self._storage_client.get_blob_metadata(object_name)
         if not metadata.exists:
@@ -414,9 +507,13 @@ class VideoService:
         *,
         video_id: UUID,
         requester_user_id: UUID,
+        for_update: bool = False,
     ) -> tuple[VideoRepository, Video]:
         repository = VideoRepository(session)
-        video = await repository.get_by_id(video_id)
+        if for_update:
+            video = await repository.get_by_id_for_update(video_id)
+        else:
+            video = await repository.get_by_id(video_id)
         if video is None:
             raise NotFoundError("Video was not found.")
         if video.user_id != requester_user_id:
@@ -430,15 +527,8 @@ class VideoService:
         project_id: UUID,
         requester_user_id: UUID,
     ) -> None:
-        project = await VideoService._ensure_project_owned(
-            session,
-            project_id=project_id,
-            requester_user_id=requester_user_id,
-        )
-        if project.search_serving_state == "ROLLBACK_EXCLUDED":
-            raise ConflictError("Project is in rollback recovery; new video ingest is temporarily blocked.")
-        if project.lifecycle_state == "DELETING":
-            raise ConflictError("Project is being deleted; new video ingest is blocked.")
+        projects = await AdminRepository(session).get_projects_for_ingest({project_id})
+        ensure_ingest_allowed(projects.get(project_id), requester_user_id)
 
     @staticmethod
     async def _ensure_project_owned(
@@ -448,9 +538,7 @@ class VideoService:
         requester_user_id: UUID,
     ) -> ProjectProjection:
         project = await AdminRepository(session).get_project(project_id)
-        if project is None or project.user_id != requester_user_id:
-            raise NotFoundError("Project not found.")
-        return project
+        return ensure_project_owner(project, requester_user_id)
 
     def _generate_signed_url(self, request: SignedUrlRequest):
         try:
@@ -473,75 +561,6 @@ class VideoService:
                 error_detail=repr(exc),
             )
             raise ApiError("Failed to generate a signed URL.") from exc
-
-    async def _publish_message(
-        self,
-        message_type: str,
-        *,
-        video_ids: list[UUID],
-        trace_id: UUID,
-    ) -> None:
-        video_id_log = ",".join(str(video_id) for video_id in video_ids)
-        for attempt_number in range(1, 4):
-            message = build_message(
-                message_type,
-                video_ids=video_ids,
-                trace_id=trace_id,
-                attempt=attempt_number,
-            )
-            try:
-                await self._broker_client.publish(message)
-                log_info(
-                    "mq.publish.succeeded",
-                    message_type=message_type,
-                    attempt=attempt_number,
-                    trace_id=str(trace_id),
-                    video_id=video_id_log,
-                )
-                return
-            except BrokerPublishError as exc:
-                if attempt_number == 3:
-                    log_error(
-                        "mq.publish.failed",
-                        message_type=message_type,
-                        attempt=attempt_number,
-                        trace_id=str(trace_id),
-                        video_id=video_id_log,
-                    )
-                    raise ApiError("Message broker publish failed after retries.") from exc
-
-                log_warning(
-                    "mq.publish.retry",
-                    message_type=message_type,
-                    attempt=attempt_number,
-                    trace_id=str(trace_id),
-                    video_id=video_id_log,
-                )
-
-    async def _restore_video_statuses(self, statuses: dict[UUID, str]) -> None:
-        async with self._db_session_factory() as session:
-            repository = VideoRepository(session)
-            for video_id, status in statuses.items():
-                video = await repository.get_by_id(video_id)
-                if video is not None:
-                    video.status = status
-            await session.commit()
-
-    async def _restore_video_failure(
-        self,
-        video_id: UUID,
-        failure: VideoFailureSnapshot,
-    ) -> None:
-        async with self._db_session_factory() as session:
-            repository = VideoRepository(session)
-            video = await repository.get_by_id(video_id)
-            if video is None or video.status != "PENDING":
-                return
-            video.status = "FAILED"
-            video.failed_stage = failure.failed_stage
-            video.failure_code = failure.failure_code
-            video.failure_trace_id = failure.failure_trace_id
-            await session.commit()
 
     @staticmethod
     def _require_storage_path(video: Video) -> str:

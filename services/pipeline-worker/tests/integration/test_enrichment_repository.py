@@ -23,29 +23,15 @@ TRACE_ID = UUID("40000000-0000-0000-0000-000000000001")
 
 
 class _Publisher:
-    async def send(self, session, queue_name, payload) -> int:
-        del session, queue_name, payload
-        return 91
-
-
-class _Scheduler:
-    def __init__(self, *, error: Exception | None = None) -> None:
+    def __init__(self, *, error=None):
         self.error = error
-        self.calls: list[tuple[str, int]] = []
+        self.calls = []
 
-    async def dispatch_in_transaction(
-        self,
-        transaction,
-        stage,
-        capacity,
-        *,
-        trace_id,
-    ) -> int:
-        del transaction, trace_id
-        self.calls.append((stage, capacity))
-        if self.error is not None:
+    async def send(self, session, queue_name, payload):
+        if self.error:
             raise self.error
-        return 0
+        self.calls.append((queue_name, payload["trace_id"]))
+        return 91
 
 
 def _message() -> EnrichChunkMessage:
@@ -108,13 +94,10 @@ async def _seed(session_factory) -> None:
             )
 
 
-def _repository(session_factory, scheduler) -> SqlAlchemyEnrichmentRepository:
+def _repository(session_factory, publisher) -> SqlAlchemyEnrichmentRepository:
     return SqlAlchemyEnrichmentRepository(
         session_factory=session_factory,
-        publisher=_Publisher(),
-        scheduler=scheduler,
-        enrichment_capacity=4,
-        embedding_capacity=1,
+        publisher=publisher,
     )
 
 
@@ -123,8 +106,8 @@ async def test_completion_persists_result_and_advances_work_atomically(
     session_factory,
 ) -> None:
     await _seed(session_factory)
-    scheduler = _Scheduler()
-    repository = _repository(session_factory, scheduler)
+    publisher = _Publisher()
+    repository = _repository(session_factory, publisher)
 
     input_record = await repository.load_input(_message(), message_id=71)
     decision = await repository.complete(
@@ -144,17 +127,23 @@ async def test_completion_persists_result_and_advances_work_atomically(
     assert input_record.frame_ref == "candidates/frame-002.jpg"
     assert decision.accepted is True
     assert work is not None and work.enrichment_status == "COMPLETED"
-    assert work.embedding_status == "READY"
+    assert work.embedding_status == "DISPATCHED"
     assert work.chunk_id == chunk.id
     assert asset is not None and asset.storage_path == "keyframes/chunk-000002.jpg"
     assert chunk is not None and chunk.visual_caption == "caption"
-    assert scheduler.calls == [("ENRICH_CHUNK", 4), ("EMBED_BATCH", 1)]
+    assert publisher.calls == [("EMBED_BATCH", str(TRACE_ID))]
 
 
 @pytest.mark.asyncio
-async def test_deletion_during_vision_discards_all_result_rows(session_factory) -> None:
+@pytest.mark.parametrize("message_id, reason, expected_status", [
+    (71, "video_deleting", "CANCELLED"),
+    (70, "stale_message_id", "RUNNING"),
+])
+async def test_deletion_during_vision_discards_all_result_rows(
+    session_factory, message_id, reason, expected_status,
+) -> None:
     await _seed(session_factory)
-    repository = _repository(session_factory, _Scheduler())
+    repository = _repository(session_factory, _Publisher())
     async with session_factory() as session:
         async with session.begin():
             video = await session.get(VideoModel, VIDEO_ID)
@@ -163,7 +152,7 @@ async def test_deletion_during_vision_discards_all_result_rows(session_factory) 
 
     decision = await repository.complete(
         _message(),
-        message_id=71,
+        message_id=message_id,
         keyframe_ref="keyframes/chunk-000002.jpg",
         vision_result=VisionResult("caption", "ocr", "scene"),
         enriched_text="enriched",
@@ -174,8 +163,8 @@ async def test_deletion_during_vision_discards_all_result_rows(session_factory) 
         result_count = await session.scalar(select(func.count()).select_from(ChunkModel))
         asset_count = await session.scalar(select(func.count()).select_from(AssetModel))
 
-    assert decision == type(decision)(False, "video_deleting")
-    assert work is not None and work.enrichment_status == "CANCELLED"
+    assert decision == type(decision)(False, reason)
+    assert work is not None and work.enrichment_status == expected_status
     assert result_count == 0
     assert asset_count == 0
 
@@ -185,7 +174,7 @@ async def test_dispatch_failure_rolls_back_result_and_work_state(session_factory
     await _seed(session_factory)
     repository = _repository(
         session_factory,
-        _Scheduler(error=RuntimeError("dispatch failed")),
+        _Publisher(error=RuntimeError("dispatch failed")),
     )
 
     with pytest.raises(RuntimeError, match="dispatch failed"):
@@ -212,7 +201,7 @@ async def test_dispatch_failure_rolls_back_result_and_work_state(session_factory
 @pytest.mark.asyncio
 async def test_failure_during_deletion_cancels_running_work(session_factory) -> None:
     await _seed(session_factory)
-    repository = _repository(session_factory, _Scheduler())
+    repository = _repository(session_factory, _Publisher())
     async with session_factory() as session:
         async with session.begin():
             video = await session.get(VideoModel, VIDEO_ID)

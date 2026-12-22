@@ -285,6 +285,15 @@ class TestProcessingClaimRecovery:
         assert failed_video.processing_claimed_at is None
 
     @pytest.mark.asyncio
+    async def test_late_download_failure_cannot_overwrite_a_started_run(self, video_repository):
+        video_id = uuid4()
+        await video_repository.create_video(VideoRecord(id=video_id, user_id=uuid4(), status="PROCESSING"))
+        assert not await video_repository.set_failed(
+            video_id, failed_stage="DOWNLOAD", expected_status="PENDING",
+        )
+        assert (await video_repository.get_video(video_id)).status == "PROCESSING"
+
+    @pytest.mark.asyncio
     async def test_failed_processing_does_not_overwrite_deleting_status(
         self,
         video_repository,

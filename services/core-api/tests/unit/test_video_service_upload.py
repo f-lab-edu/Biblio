@@ -171,13 +171,14 @@ async def test_project_ingest_admission_rejects_rollback_excluded_project(monkey
         def __init__(self, session) -> None:
             self.session = session
 
-        async def get_project(self, requested_project_id):
+        async def get_projects_for_ingest(self, project_ids):
             # Async to satisfy the AdminRepository test double contract.
-            return SimpleNamespace(
+            [requested_project_id] = project_ids
+            return {requested_project_id: SimpleNamespace(
                 id=requested_project_id,
                 user_id=requester_user_id,
                 search_serving_state="ROLLBACK_EXCLUDED",
-            )
+            )}
 
     monkeypatch.setattr("src.services.video_service.AdminRepository", _FakeAdminRepository)
 

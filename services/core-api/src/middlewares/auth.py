@@ -34,11 +34,12 @@ def validate_csrf_request(
         raise ForbiddenError(exc.message) from exc
 
 
-def get_current_user(
+async def get_current_user(
     request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    settings: Settings = Depends(get_settings_dependency),
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+    settings: Annotated[Settings, Depends(get_settings_dependency)],
 ) -> AuthenticatedUser:
+    """Use FastAPI’s async dependency interface for local token validation."""
     try:
         auth_context = authenticate_request(request, credentials, settings)
     except CsrfValidationFailed as exc:

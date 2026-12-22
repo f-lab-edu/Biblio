@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -18,7 +19,7 @@ from src.infra.db.models import (
 )
 from src.infra.db.video_repository import VideoRecord
 from src.usecases.delete_project import DeleteProjectUseCase
-from src.usecases.delete_video import DeletionDeferred
+from src.usecases.delete_video import DeletionDeferred, STORAGE_LIST_CONCURRENCY
 
 
 @pytest.mark.asyncio
@@ -209,3 +210,54 @@ async def test_delete_project_defers_fresh_processing_claim_but_allows_stale_cla
 
     assert result.deleted_video_count == 1
     assert await video_repository.get_video(video_id) is None
+
+
+@pytest.mark.asyncio
+async def test_large_delete_resumes_after_a_page_and_bounds_storage_calls(
+    session_factory, video_repository, delete_video_use_case, storage_client, monkeypatch,
+):
+    page_size = STORAGE_LIST_CONCURRENCY + 1
+    monkeypatch.setattr("src.usecases.delete_project.DELETE_PAGE_SIZE", page_size)
+    user, project = uuid4(), uuid4()
+    ids = sorted(uuid4() for _ in range(page_size * 2 + 1))
+    async with session_factory.begin() as session:
+        session.add(ProjectModel(id=project, user_id=user, title="project"))
+        await session.flush()
+        session.add_all([
+            VideoModel(id=key, user_id=user, project_id=project, title="video", input_type="LOCAL_FILE",
+                       category="GENERAL", status="READY", storage_path=f"videos/{key}")
+            for key in ids
+        ])
+    pages = []
+    active = peak = 0
+    execute = delete_video_use_case.execute
+
+    async def stop_once(*, video_ids, trace_id):
+        pages.append(video_ids)
+        if len(pages) == 2:
+            raise DeletionDeferred("stop after first page")
+        return await execute(video_ids=video_ids, trace_id=trace_id)
+
+    async def list_objects(_prefix):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0)
+        active -= 1
+        return []
+
+    monkeypatch.setattr(delete_video_use_case, "execute", stop_once)
+    monkeypatch.setattr(storage_client, "list_objects", list_objects)
+    use_case = DeleteProjectUseCase(
+        video_repository=video_repository, delete_video_use_case=delete_video_use_case, session_factory=session_factory,
+    )
+    with pytest.raises(DeletionDeferred):
+        await use_case.execute(project_id=str(project), trace_id="first")
+    result = await use_case.execute(project_id=str(project), trace_id="retry")
+    assert result.deleted_video_count == len(ids) - page_size
+    assert pages[1] == pages[2]
+    assert [key for page in (pages[0], *pages[2:]) for key in page] == list(map(str, ids))
+    assert peak == STORAGE_LIST_CONCURRENCY
+    async with session_factory() as session:
+        assert await session.get(ProjectModel, project) is None
+        assert not await session.scalar(select(func.count()).select_from(VideoModel))

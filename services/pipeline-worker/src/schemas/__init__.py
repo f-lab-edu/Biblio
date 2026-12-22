@@ -1,6 +1,7 @@
 """Message schema package."""
 
 from src.schemas.messages import (
+    AssembleChunksMessage,
     ControlMessage,
     ControlMessageType,
     EmbedBatchMessage,
@@ -15,6 +16,7 @@ from src.schemas.messages import (
 )
 
 __all__ = [
+    "AssembleChunksMessage",
     "ControlMessage",
     "ControlMessageType",
     "EmbedBatchMessage",

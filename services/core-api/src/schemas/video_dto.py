@@ -26,7 +26,7 @@ UNSUPPORTED_FILE_TYPE_ERROR = "unsupported_file_type"
 
 
 class VideoCreateBase(BaseModel):
-    title: str = Field(min_length=1, max_length=255)
+    title: str = Field(min_length=1, max_length=255, pattern=r"^[^\x00]+$")
     category: Category
 
 
@@ -70,6 +70,20 @@ VideoCreateRequest = Annotated[
     LocalFileVideoCreateRequest | ExternalUrlVideoCreateRequest,
     Field(discriminator="input_type"),
 ]
+
+
+class ExternalVideoBatchRequest(BaseModel):
+    project_id: UUID | None = None
+    videos: list[ExternalUrlVideoCreateRequest] = Field(min_length=1, max_length=256)
+
+
+class ExternalVideoReceipt(BaseModel):
+    video_id: UUID
+    trace_id: UUID
+
+
+class ExternalVideoBatchResponse(BaseModel):
+    videos: list[ExternalVideoReceipt]
 
 
 class VideoMutationRequest(BaseModel):

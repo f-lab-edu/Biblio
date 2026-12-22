@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from src.schemas.messages import (
+    AssembleChunksMessage,
     EmbedBatchMessage,
     EnrichChunkMessage,
     NormalizeVideoMessage,
@@ -58,7 +59,7 @@ def work_log_context_from_message(
         "message_id": message_id,
         "read_ct": read_ct,
     }
-    if isinstance(message, NormalizeVideoMessage):
+    if isinstance(message, (NormalizeVideoMessage, AssembleChunksMessage)):
         return PipelineWorkLogContext(
             **common,
             video_id=str(message.video_id),

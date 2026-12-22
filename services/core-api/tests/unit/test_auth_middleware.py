@@ -46,7 +46,7 @@ def test_missing_jwt_returns_401_error_contract() -> None:
     request = build_request()
 
     with pytest.raises(AuthenticationError) as exc_info:
-        get_current_user(request=request, credentials=None, settings=settings)
+        asyncio.run(get_current_user(request=request, credentials=None, settings=settings))
 
     rendered = render_error_response(exc_info.value)
 
@@ -61,7 +61,7 @@ def test_cookie_jwt_is_used_when_bearer_is_missing() -> None:
     token = create_token(settings.jwt_secret_key, requester_user_id=str(requester_user_id))
     request = build_request(headers=[(b"cookie", f"biblio_access_token={token}".encode())])
 
-    user = get_current_user(request=request, credentials=None, settings=settings)
+    user = asyncio.run(get_current_user(request=request, credentials=None, settings=settings))
 
     assert user.requester_user_id == requester_user_id
     assert request.state.user_id == str(requester_user_id)
@@ -80,7 +80,7 @@ def test_cookie_jwt_unsafe_request_requires_matching_csrf_token() -> None:
     )
 
     with pytest.raises(ForbiddenError):
-        get_current_user(request=request, credentials=None, settings=settings)
+        asyncio.run(get_current_user(request=request, credentials=None, settings=settings))
 
 
 def test_expired_jwt_returns_401_error_contract() -> None:
@@ -97,7 +97,7 @@ def test_expired_jwt_returns_401_error_contract() -> None:
     request = build_request()
 
     with pytest.raises(AuthenticationError) as exc_info:
-        get_current_user(request=request, credentials=credentials, settings=settings)
+        asyncio.run(get_current_user(request=request, credentials=credentials, settings=settings))
 
     rendered = render_error_response(exc_info.value)
 
@@ -112,7 +112,7 @@ def test_invalid_payload_returns_401_error_contract() -> None:
     request = build_request()
 
     with pytest.raises(AuthenticationError) as exc_info:
-        get_current_user(request=request, credentials=credentials, settings=settings)
+        asyncio.run(get_current_user(request=request, credentials=credentials, settings=settings))
 
     rendered = render_error_response(exc_info.value)
 
@@ -124,7 +124,7 @@ def test_invalid_payload_returns_401_error_contract() -> None:
 def _decode_user(settings: Settings, token: str) -> AuthenticatedUser:
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
     request = build_request()
-    return get_current_user(request=request, credentials=credentials, settings=settings)
+    return asyncio.run(get_current_user(request=request, credentials=credentials, settings=settings))
 
 
 def test_role_claim_admin_marks_user_as_admin() -> None:

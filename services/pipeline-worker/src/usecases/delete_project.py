@@ -4,7 +4,9 @@ from uuid import UUID
 
 from src.infra.db.project_repository import ProjectRepository
 from src.infra.db.video_repository import VideoRepository
-from src.usecases.delete_video import DeleteVideoUseCase, DeleteVideoResult
+from src.usecases.delete_video import DeleteVideoUseCase
+
+DELETE_PAGE_SIZE = 100
 
 
 @dataclass(slots=True)
@@ -27,18 +29,16 @@ class DeleteProjectUseCase:
 
     async def execute(self, *, project_id: str, trace_id: str) -> DeleteProjectResult:
         await self._video_repository.mark_project_videos_deleting(project_id)
-        video_ids = await self._video_repository.list_project_video_ids(project_id)
-        delete_result = await self._delete_project_videos(video_ids, trace_id=trace_id)
+        cursor: UUID | None = None
+        deleted = duplicates = 0
+        while video_ids := await self._video_repository.list_project_video_ids(
+            project_id, after_id=cursor, limit=DELETE_PAGE_SIZE,
+        ):
+            result = await self._delete_video_use_case.execute(
+                video_ids=[str(video_id) for video_id in video_ids], trace_id=trace_id,
+            )
+            deleted += result.deleted_count
+            duplicates += result.duplicate_count
+            cursor = video_ids[-1]
         await self._project_repository.delete_project_records(project_id)
-        return DeleteProjectResult(
-            deleted_video_count=delete_result.deleted_count,
-            duplicate_video_count=delete_result.duplicate_count,
-        )
-
-    async def _delete_project_videos(self, video_ids: list[UUID], *, trace_id: str) -> DeleteVideoResult:
-        if not video_ids:
-            return DeleteVideoResult(deleted_count=0, duplicate_count=0)
-        return await self._delete_video_use_case.execute(
-            video_ids=[str(video_id) for video_id in video_ids],
-            trace_id=trace_id,
-        )
+        return DeleteProjectResult(deleted_video_count=deleted, duplicate_video_count=duplicates)

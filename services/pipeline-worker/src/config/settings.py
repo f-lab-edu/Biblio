@@ -3,6 +3,9 @@ from typing import Literal, Self
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+
+from src.schemas.messages import MessageType
 
 
 BrokerType = Literal["pgmq", "inmemory"]
@@ -18,45 +21,35 @@ class Settings(BaseSettings):
 
     broker_type: BrokerType = Field(alias="BROKER_TYPE")
     database_url: str = Field(alias="DATABASE_URL")
-    gcp_project_id: str = Field(alias="GCP_PROJECT_ID")
+    worker_owner_database_url: str | None = Field(default=None, alias="WORKER_OWNER_DATABASE_URL", repr=False)
+    gcp_project_id: str = Field(default="", alias="GCP_PROJECT_ID")
     stt_location: str = Field(default="us", alias="STT_LOCATION")
     vision_location: str = Field(default="global", alias="VISION_LOCATION")
-    gcs_video_bucket_name: str = Field(alias="GCS_VIDEO_BUCKET_NAME")
-    embedding_api_url: str = Field(alias="EMBEDDING_API_URL")
+    gcs_video_bucket_name: str = Field(default="", alias="GCS_VIDEO_BUCKET_NAME")
+    embedding_api_url: str = Field(default="", alias="EMBEDDING_API_URL")
 
-    queue_visibility_timeout_sec: int = Field(
-        default=1800,
-        alias="QUEUE_VISIBILITY_TIMEOUT_SEC",
-        ge=1,
+    worker_queues: list[MessageType] | None = Field(default=None, alias="WORKER_QUEUES", min_length=1)
+    worker_db_budget: int = Field(default=32, alias="WORKER_DB_BUDGET", ge=2)
+    worker_pool_size: int = Field(default=3, alias="WORKER_POOL_SIZE", ge=1)
+    worker_owner_tcp_keepalives_idle_sec: int = Field(
+        default=15, alias="WORKER_OWNER_TCP_KEEPALIVES_IDLE_SEC", ge=1,
     )
-    normalization_queue_visibility_timeout_sec: int = Field(
-        default=7200,
-        alias="NORMALIZATION_QUEUE_VISIBILITY_TIMEOUT_SEC",
-        ge=1,
+    worker_owner_tcp_keepalives_interval_sec: int = Field(
+        default=5, alias="WORKER_OWNER_TCP_KEEPALIVES_INTERVAL_SEC", ge=1,
     )
+    worker_owner_tcp_keepalives_count: int = Field(
+        default=3, alias="WORKER_OWNER_TCP_KEEPALIVES_COUNT", ge=1,
+    )
+    worker_local_concurrency: int = Field(default=8, alias="WORKER_LOCAL_CONCURRENCY", ge=1)
+    worker_shutdown_grace_sec: float = Field(
+        default=1200, alias="WORKER_SHUTDOWN_GRACE_SEC", gt=0, allow_inf_nan=False,
+    )
+    preprocess_concurrency: int = Field(default=4, alias="PREPROCESS_CONCURRENCY", ge=1)
+    assembly_concurrency: int = Field(default=4, alias="ASSEMBLY_CONCURRENCY", ge=1)
+
     normalization_signed_url_ttl_sec: int = Field(
         default=8100,
         alias="NORMALIZATION_SIGNED_URL_TTL_SEC",
-        ge=1,
-    )
-    transcription_queue_visibility_timeout_sec: int = Field(
-        default=4200,
-        alias="TRANSCRIPTION_QUEUE_VISIBILITY_TIMEOUT_SEC",
-        ge=1,
-    )
-    enrichment_queue_visibility_timeout_sec: int = Field(
-        default=120,
-        alias="ENRICHMENT_QUEUE_VISIBILITY_TIMEOUT_SEC",
-        ge=1,
-    )
-    embedding_queue_visibility_timeout_sec: int = Field(
-        default=300,
-        alias="EMBEDDING_QUEUE_VISIBILITY_TIMEOUT_SEC",
-        ge=1,
-    )
-    delete_queue_visibility_timeout_sec: int = Field(
-        default=300,
-        alias="DELETE_QUEUE_VISIBILITY_TIMEOUT_SEC",
         ge=1,
     )
     stale_processing_reclaim_sec: int = Field(
@@ -70,6 +63,11 @@ class Settings(BaseSettings):
         alias="STAGE_MAX_DELIVERY_ATTEMPTS",
         ge=1,
     )
+    stage_max_interrupted_handoffs: int = Field(
+        default=3,
+        alias="STAGE_MAX_INTERRUPTED_HANDOFFS",
+        ge=1,
+    )
     download_timeout_sec: int = Field(default=600, alias="DOWNLOAD_TIMEOUT_SEC", ge=1)
     max_audio_duration_sec: int = Field(default=3600, alias="MAX_AUDIO_DURATION_SEC", ge=1)
     audio_part_duration_sec: int = Field(default=900, alias="AUDIO_PART_DURATION_SEC", ge=1)
@@ -79,7 +77,7 @@ class Settings(BaseSettings):
         default=1,
         alias="NORMALIZATION_CONCURRENCY",
         ge=1,
-        le=2,
+        le=1024,
     )
     enrichment_concurrency: int = Field(
         default=4,
@@ -133,14 +131,9 @@ class Settings(BaseSettings):
     )
     embedding_timeout_sec: int = Field(default=30, alias="EMBEDDING_TIMEOUT_SEC", ge=1)
     embedding_batch_size: int = Field(default=16, alias="EMBEDDING_BATCH_SIZE", ge=1)
-    embedding_batch_max_wait_ms: int = Field(
-        default=0,
-        alias="EMBEDDING_BATCH_MAX_WAIT_MS",
-        ge=0,
-    )
     chunk_max_tokens: int = Field(default=300, alias="CHUNK_MAX_TOKENS", ge=1)
     chunk_overlap_sentences: int = Field(default=1, alias="CHUNK_OVERLAP_SENTENCES", ge=0)
-    poll_interval_sec: float = Field(default=1.0, alias="POLL_INTERVAL_SEC", ge=0.1)
+    poll_interval_sec: float = Field(default=0.1, alias="POLL_INTERVAL_SEC", ge=0.01)
     queue_sample_interval_sec: float = Field(
         default=0.0,
         alias="QUEUE_SAMPLE_INTERVAL_SEC",
@@ -156,11 +149,6 @@ class Settings(BaseSettings):
         alias="PIPELINE_VERSION",
         min_length=1,
     )
-    recovery_scan_interval_sec: float = Field(
-        default=30.0,
-        alias="RECOVERY_SCAN_INTERVAL_SEC",
-        gt=0.0,
-    )
 
     @model_validator(mode="after")
     def validate_audio_part_settings(self) -> Self:
@@ -171,42 +159,25 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
-    def validate_stage_visibility_timeouts(self) -> Self:
-        minimums = (
-            (
-                self.normalization_queue_visibility_timeout_sec,
-                self.max_audio_duration_sec,
-                "NORMALIZATION_QUEUE_VISIBILITY_TIMEOUT_SEC",
-            ),
-            (
-                self.transcription_queue_visibility_timeout_sec,
-                self.stt_submit_timeout_sec + self.stt_operation_timeout_sec,
-                "TRANSCRIPTION_QUEUE_VISIBILITY_TIMEOUT_SEC",
-            ),
-            (
-                self.enrichment_queue_visibility_timeout_sec,
-                self.vision_timeout_sec,
-                "ENRICHMENT_QUEUE_VISIBILITY_TIMEOUT_SEC",
-            ),
-            (
-                self.embedding_queue_visibility_timeout_sec,
-                self.embedding_timeout_sec,
-                "EMBEDDING_QUEUE_VISIBILITY_TIMEOUT_SEC",
-            ),
-        )
-        for visibility_timeout, operation_timeout, setting_name in minimums:
-            if visibility_timeout <= operation_timeout:
-                raise ValueError(
-                    f"{setting_name} must be greater than its stage operation timeout"
-                )
-        if (
-            self.normalization_signed_url_ttl_sec
-            <= self.normalization_queue_visibility_timeout_sec
-        ):
-            raise ValueError(
-                "NORMALIZATION_SIGNED_URL_TTL_SEC must be greater than "
-                "NORMALIZATION_QUEUE_VISIBILITY_TIMEOUT_SEC"
-            )
+    def validate_queue_dependencies(self) -> Self:
+        selected = set(self.worker_queues or MessageType)
+        if MessageType.EMBED_BATCH in selected and not self.embedding_api_url.strip():
+            raise ValueError("EMBEDDING_API_URL is required for EMBED_BATCH")
+        if selected - {MessageType.EMBED_BATCH} and not (self.gcp_project_id.strip() and self.gcs_video_bucket_name.strip()):
+            raise ValueError("GCP_PROJECT_ID and GCS_VIDEO_BUCKET_NAME are required for storage consumers")
+        return self
+
+    @model_validator(mode="after")
+    def validate_worker_limits(self) -> Self:
+        if self.worker_owner_database_url:
+            main = make_url(self.database_url)
+            owner = make_url(self.worker_owner_database_url)
+            if (main.host, main.port, main.database, main.query) != (owner.host, owner.port, owner.database, owner.query):
+                raise ValueError("WORKER_OWNER_DATABASE_URL must target the same PostgreSQL database as DATABASE_URL")
+        if self.worker_pool_size >= self.worker_db_budget:
+            raise ValueError("WORKER_DB_BUDGET must include an owner connection in addition to WORKER_POOL_SIZE")
+        if self.normalization_signed_url_ttl_sec <= self.max_audio_duration_sec:
+            raise ValueError("NORMALIZATION_SIGNED_URL_TTL_SEC must exceed MAX_AUDIO_DURATION_SEC")
         return self
 
 

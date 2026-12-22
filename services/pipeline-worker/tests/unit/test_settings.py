@@ -37,21 +37,21 @@ def test_settings_loads_defaults_from_environment(monkeypatch: pytest.MonkeyPatc
     settings = Settings(_env_file=None)
 
     assert settings.broker_type == "pgmq"
-    assert settings.queue_visibility_timeout_sec == 1800
-    assert settings.normalization_queue_visibility_timeout_sec == 7200
     assert settings.normalization_signed_url_ttl_sec == 8100
-    assert settings.transcription_queue_visibility_timeout_sec == 4200
-    assert settings.enrichment_queue_visibility_timeout_sec == 120
-    assert settings.embedding_queue_visibility_timeout_sec == 300
-    assert settings.delete_queue_visibility_timeout_sec == 300
     assert settings.stale_processing_reclaim_sec == 1500
     assert settings.stage_max_delivery_attempts == 3
+    assert settings.stage_max_interrupted_handoffs == 3
     assert settings.chunk_overlap_sentences == 1
     assert settings.stt_location == "us"
     assert settings.vision_location == "global"
     assert settings.vision_model == "gemini-3.1-flash-lite"
     assert settings.vision_timeout_sec == 15
-    assert settings.poll_interval_sec == pytest.approx(1.0)
+    assert settings.poll_interval_sec == pytest.approx(0.1)
+    assert settings.worker_db_budget == 32
+    assert settings.worker_pool_size == 3
+    assert settings.worker_owner_tcp_keepalives_idle_sec == 15
+    assert settings.worker_owner_tcp_keepalives_interval_sec == 5
+    assert settings.worker_owner_tcp_keepalives_count == 3
     assert settings.queue_sample_interval_sec == pytest.approx(0.0)
     assert settings.worker_process_sample_interval_sec == pytest.approx(0.0)
     assert settings.stt_recognizer == ""
@@ -75,9 +75,7 @@ def test_settings_loads_defaults_from_environment(monkeypatch: pytest.MonkeyPatc
     assert settings.youtube_max_duration_sec == 3600
     assert settings.youtube_max_filesize_bytes == 500 * 1024 * 1024
     assert settings.youtube_max_height == 720
-    assert settings.embedding_batch_max_wait_ms == 0
     assert settings.pipeline_version == "work-unit-v1"
-    assert settings.recovery_scan_interval_sec == pytest.approx(30.0)
 
 
 def test_settings_reads_stage_policy_overrides(
@@ -86,37 +84,29 @@ def test_settings_reads_stage_policy_overrides(
     _set_env(
         monkeypatch,
         {
-            "NORMALIZATION_QUEUE_VISIBILITY_TIMEOUT_SEC": "8000",
             "NORMALIZATION_SIGNED_URL_TTL_SEC": "9000",
-            "TRANSCRIPTION_QUEUE_VISIBILITY_TIMEOUT_SEC": "5000",
-            "ENRICHMENT_QUEUE_VISIBILITY_TIMEOUT_SEC": "180",
-            "EMBEDDING_QUEUE_VISIBILITY_TIMEOUT_SEC": "400",
             "STAGE_MAX_DELIVERY_ATTEMPTS": "4",
+            "STAGE_MAX_INTERRUPTED_HANDOFFS": "2",
             "NORMALIZATION_CONCURRENCY": "2",
             "ENRICHMENT_CONCURRENCY": "3",
             "EMBEDDING_CONCURRENCY": "2",
             "FRAME_CANDIDATE_INTERVAL_SEC": "45",
             "FRAME_CANDIDATE_MAX_WIDTH": "960",
             "FRAME_EXTRACTION_CONCURRENCY": "3",
-            "EMBEDDING_BATCH_MAX_WAIT_MS": "250",
         },
     )
 
     settings = Settings(_env_file=None)
 
-    assert settings.normalization_queue_visibility_timeout_sec == 8000
     assert settings.normalization_signed_url_ttl_sec == 9000
-    assert settings.transcription_queue_visibility_timeout_sec == 5000
-    assert settings.enrichment_queue_visibility_timeout_sec == 180
-    assert settings.embedding_queue_visibility_timeout_sec == 400
     assert settings.stage_max_delivery_attempts == 4
+    assert settings.stage_max_interrupted_handoffs == 2
     assert settings.normalization_concurrency == 2
     assert settings.enrichment_concurrency == 3
     assert settings.embedding_concurrency == 2
     assert settings.frame_candidate_interval_sec == 45
     assert settings.frame_candidate_max_width == 960
     assert settings.frame_extraction_concurrency == 3
-    assert settings.embedding_batch_max_wait_ms == 250
 
 
 def test_settings_reads_performance_sampler_intervals(
@@ -212,3 +202,56 @@ def test_settings_stt_batch_timeouts_have_defaults(monkeypatch: pytest.MonkeyPat
 
     assert settings.stt_submit_timeout_sec == 30
     assert settings.stt_operation_timeout_sec == 900
+
+
+@pytest.mark.parametrize(
+    ("queues", "omitted"),
+    [
+        (["EMBED_BATCH"], ["GCP_PROJECT_ID", "GCS_VIDEO_BUCKET_NAME"]),
+        (["TRANSCRIBE_PART", "ASSEMBLE_CHUNKS"], ["EMBEDDING_API_URL"]),
+    ],
+)
+def test_role_requires_only_its_own_endpoints(monkeypatch, queues, omitted):
+    _set_env(monkeypatch)
+    for name in omitted:
+        monkeypatch.delenv(name)
+    assert Settings(_env_file=None, WORKER_QUEUES=queues).worker_queues == queues
+    with pytest.raises(ValidationError, match=omitted[0]):
+        Settings(_env_file=None)
+
+
+def test_owner_login_must_share_the_orm_database(monkeypatch):
+    _set_env(monkeypatch)
+    other_user = REQUIRED_ENV["DATABASE_URL"].replace("postgres:postgres@", "owner:testing@")
+    settings = Settings(_env_file=None, WORKER_OWNER_DATABASE_URL=other_user)
+    assert settings.worker_owner_database_url == other_user
+    assert "owner:testing" not in repr(settings)
+    with pytest.raises(ValidationError, match="same PostgreSQL database"):
+        Settings(_env_file=None, WORKER_OWNER_DATABASE_URL=other_user.replace("/app", "/other"))
+
+
+def test_settings_reads_and_validates_owner_tcp_keepalives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_env(
+        monkeypatch,
+        {
+            "WORKER_OWNER_TCP_KEEPALIVES_IDLE_SEC": "25",
+            "WORKER_OWNER_TCP_KEEPALIVES_INTERVAL_SEC": "8",
+            "WORKER_OWNER_TCP_KEEPALIVES_COUNT": "4",
+        },
+    )
+
+    settings = Settings(_env_file=None)
+
+    assert settings.worker_owner_tcp_keepalives_idle_sec == 25
+    assert settings.worker_owner_tcp_keepalives_interval_sec == 8
+    assert settings.worker_owner_tcp_keepalives_count == 4
+
+    for env_name in (
+        "WORKER_OWNER_TCP_KEEPALIVES_IDLE_SEC",
+        "WORKER_OWNER_TCP_KEEPALIVES_INTERVAL_SEC",
+        "WORKER_OWNER_TCP_KEEPALIVES_COUNT",
+    ):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **{env_name: 0})

@@ -88,7 +88,7 @@ async def test_complete_video_is_idempotent_for_processing_or_ready(
 
 
 @pytest.mark.asyncio
-async def test_complete_video_republishes_for_uploaded_video(
+async def test_complete_video_does_not_republish_for_uploaded_video(
     session_factory: SessionFactory,
 ) -> None:
     requester_user_id = uuid4()
@@ -110,8 +110,8 @@ async def test_complete_video_republishes_for_uploaded_video(
 
     assert result.status_code == 202
     assert result.payload.status == "UPLOADED"
-    assert len(broker_client.published_messages) == 1
-    assert broker_client.published_messages[0]["message_type"] == "PREPROCESS_REQUEST"
+    # UPLOADED 전이와 PREPROCESS_REQUEST는 같은 트랜잭션으로 커밋되므로 다시 발행하지 않는다.
+    assert broker_client.published_messages == []
 
 
 @pytest.mark.asyncio
@@ -256,7 +256,7 @@ async def test_complete_video_returns_404_for_unknown_video(session_factory: Ses
 
 
 @pytest.mark.asyncio
-async def test_complete_video_keeps_uploaded_status_when_broker_publish_fails(
+async def test_complete_video_keeps_pending_status_when_broker_publish_fails(
     session_factory: SessionFactory,
 ) -> None:
     requester_user_id = uuid4()
@@ -286,7 +286,7 @@ async def test_complete_video_keeps_uploaded_status_when_broker_publish_fails(
         stored_video = await repository.get_by_id_for_user(video.id, requester_user_id)
 
     assert stored_video is not None
-    assert stored_video.status == "UPLOADED"
+    assert stored_video.status == "PENDING"
 
     retry_result = await service.complete_video(
         video.id,

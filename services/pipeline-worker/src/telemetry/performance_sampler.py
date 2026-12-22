@@ -3,13 +3,14 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from src.infra.db.models import (
     PipelineAudioPartModel,
@@ -17,8 +18,11 @@ from src.infra.db.models import (
     PipelineEmbeddingBatchModel,
     PipelineRunModel,
 )
+from src.infra.queue.worker_session import WorkerSession
 
 from src.utils.logging import get_logger
+
+DEFAULT_SAMPLE_QUERY_TIMEOUT_SEC = 5.0
 
 
 @dataclass(frozen=True)
@@ -150,12 +154,19 @@ def collect_cgroup_sample(
     )
 
 
-async def collect_queue_sample(pool: Any, queue_name: str) -> QueueSample:
+async def collect_queue_sample(
+    session_factory: Any,
+    queue_name: str,
+    *,
+    timeout_seconds: float | None = DEFAULT_SAMPLE_QUERY_TIMEOUT_SEC,
+) -> QueueSample:
+    _reject_worker_session(session_factory)
     query = _queue_sample_sql(queue_name)
-    async with pool.acquire() as connection:
-        row = await connection.fetchrow(query)
+    async with asyncio.timeout(timeout_seconds):
+        async with session_factory() as session:
+            row = (await session.execute(text(query))).mappings().one()
     return QueueSample(
-        timestamp_utc=row["timestamp_utc"].astimezone(UTC).isoformat(),
+        timestamp_utc=_as_utc(row["timestamp_utc"]).isoformat(),
         queue_name=queue_name,
         ready_count=int(row["ready_count"]),
         invisible_count=int(row["invisible_count"]),
@@ -167,7 +178,9 @@ async def collect_stage_work_samples(
     session_factory: Any,
     *,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    timeout_seconds: float | None = DEFAULT_SAMPLE_QUERY_TIMEOUT_SEC,
 ) -> tuple[StageWorkSample, ...]:
+    _reject_worker_session(session_factory)
     sampled_at = now()
     specs = (
         (
@@ -192,45 +205,46 @@ async def collect_stage_work_samples(
         ),
     )
     samples: list[StageWorkSample] = []
-    async with session_factory() as session:
-        for stage, status_column, ready_at_column in specs:
-            row = (
-                await session.execute(
-                    select(
-                        func.count().filter(status_column == "READY"),
-                        func.count().filter(status_column == "DISPATCHED"),
-                        func.count().filter(status_column == "RUNNING"),
-                        func.count().filter(status_column == "FAILED"),
-                        func.min(ready_at_column).filter(status_column == "READY"),
+    async with asyncio.timeout(timeout_seconds):
+        async with session_factory() as session:
+            for stage, status_column, ready_at_column in specs:
+                row = (
+                    await session.execute(
+                        select(
+                            func.count().filter(status_column == "READY"),
+                            func.count().filter(status_column == "DISPATCHED"),
+                            func.count().filter(status_column == "RUNNING"),
+                            func.count().filter(status_column == "FAILED"),
+                            func.min(ready_at_column).filter(status_column == "READY"),
+                        )
+                    )
+                ).one()
+                (
+                    ready_count,
+                    dispatched_count,
+                    running_count,
+                    failed_count,
+                    oldest_ready_at,
+                ) = row
+                oldest_ready_age_seconds = (
+                    max(
+                        (sampled_at - _as_utc(oldest_ready_at)).total_seconds(),
+                        0.0,
+                    )
+                    if oldest_ready_at is not None
+                    else 0.0
+                )
+                samples.append(
+                    StageWorkSample(
+                        timestamp_utc=sampled_at.isoformat(),
+                        stage=stage,
+                        ready_count=int(ready_count),
+                        dispatched_count=int(dispatched_count),
+                        running_count=int(running_count),
+                        failed_count=int(failed_count),
+                        oldest_ready_age_seconds=oldest_ready_age_seconds,
                     )
                 )
-            ).one()
-            (
-                ready_count,
-                dispatched_count,
-                running_count,
-                failed_count,
-                oldest_ready_at,
-            ) = row
-            oldest_ready_age_seconds = (
-                max(
-                    (sampled_at - _as_utc(oldest_ready_at)).total_seconds(),
-                    0.0,
-                )
-                if oldest_ready_at is not None
-                else 0.0
-            )
-            samples.append(
-                StageWorkSample(
-                    timestamp_utc=sampled_at.isoformat(),
-                    stage=stage,
-                    ready_count=int(ready_count),
-                    dispatched_count=int(dispatched_count),
-                    running_count=int(running_count),
-                    failed_count=int(failed_count),
-                    oldest_ready_age_seconds=oldest_ready_age_seconds,
-                )
-            )
     return tuple(samples)
 
 
@@ -265,16 +279,24 @@ async def run_process_sampler(
 
 
 async def run_queue_sampler(
-    pool: Any,
+    session_factory: Any,
     queue_name: str,
     interval_seconds: float,
     *,
+    timeout_seconds: float | None = DEFAULT_SAMPLE_QUERY_TIMEOUT_SEC,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    db_gate: asyncio.Semaphore | None = None,
 ) -> None:
+    _reject_worker_session(session_factory)
     logger = get_logger().bind(trace_id="-", video_id="-", user_id="-")
     while True:
         try:
-            sample = await collect_queue_sample(pool, queue_name)
+            async with _optional_gate(db_gate):
+                sample = await collect_queue_sample(
+                    session_factory,
+                    queue_name,
+                    timeout_seconds=timeout_seconds,
+                )
             logger.bind(
                 log_schema_version=2,
                 event_name="queue.sample",
@@ -289,6 +311,12 @@ async def run_queue_sampler(
             )
         except asyncio.CancelledError:
             raise
+        except TimeoutError:
+            logger.warning(
+                "queue.sample.failed queue={} reason=timeout timeout_sec={}",
+                queue_name,
+                timeout_seconds,
+            )
         except Exception:
             logger.exception("queue.sample.failed queue={}", queue_name)
         await sleep(interval_seconds)
@@ -298,12 +326,19 @@ async def run_stage_work_sampler(
     session_factory: Any,
     interval_seconds: float,
     *,
+    timeout_seconds: float | None = DEFAULT_SAMPLE_QUERY_TIMEOUT_SEC,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    db_gate: asyncio.Semaphore | None = None,
 ) -> None:
+    _reject_worker_session(session_factory)
     logger = get_logger().bind(trace_id="-", video_id="-", user_id="-")
     while True:
         try:
-            samples = await collect_stage_work_samples(session_factory)
+            async with _optional_gate(db_gate):
+                samples = await collect_stage_work_samples(
+                    session_factory,
+                    timeout_seconds=timeout_seconds,
+                )
             for sample in samples:
                 logger.bind(
                     log_schema_version=2,
@@ -312,6 +347,11 @@ async def run_stage_work_sampler(
                 ).info("stage.work.sample")
         except asyncio.CancelledError:
             raise
+        except TimeoutError:
+            logger.warning(
+                "stage.work.sample.failed reason=timeout timeout_sec={}",
+                timeout_seconds,
+            )
         except Exception:
             logger.exception("stage.work.sample.failed")
         await sleep(interval_seconds)
@@ -319,16 +359,26 @@ async def run_stage_work_sampler(
 
 def performance_sampler_coroutines(
     *,
-    pgmq_pool: Any | None,
+    queue_session_factory: Any | None = None,
     queue_names: Sequence[str],
-    stage_session_factory: Any | None,
+    stage_session_factory: Any | None = None,
     queue_interval_seconds: float,
     process_interval_seconds: float,
+    query_timeout_seconds: float | None = DEFAULT_SAMPLE_QUERY_TIMEOUT_SEC,
 ) -> list[Awaitable[None]]:
+    _reject_worker_session(queue_session_factory)
+    _reject_worker_session(stage_session_factory)
     coroutines: list[Awaitable[None]] = []
-    if pgmq_pool is not None and queue_interval_seconds > 0:
+    db_gate = asyncio.Semaphore(1)
+    if queue_session_factory is not None and queue_interval_seconds > 0:
         coroutines.extend(
-            run_queue_sampler(pgmq_pool, queue_name, queue_interval_seconds)
+            run_queue_sampler(
+                queue_session_factory,
+                queue_name,
+                queue_interval_seconds,
+                timeout_seconds=query_timeout_seconds,
+                db_gate=db_gate,
+            )
             for queue_name in queue_names
         )
     if stage_session_factory is not None and queue_interval_seconds > 0:
@@ -336,11 +386,29 @@ def performance_sampler_coroutines(
             run_stage_work_sampler(
                 stage_session_factory,
                 queue_interval_seconds,
+                timeout_seconds=query_timeout_seconds,
+                db_gate=db_gate,
             )
         )
     if process_interval_seconds > 0:
         coroutines.append(run_process_sampler(process_interval_seconds))
     return coroutines
+
+
+def _reject_worker_session(session_factory: Any) -> None:
+    if isinstance(session_factory, WorkerSession):
+        raise TypeError(
+            "Diagnostic sampling must use a general DB session factory, not WorkerSession"
+        )
+
+
+@asynccontextmanager
+async def _optional_gate(gate: asyncio.Semaphore | None) -> AsyncIterator[None]:
+    if gate is None:
+        yield
+        return
+    async with gate:
+        yield
 
 
 def _as_utc(value: datetime) -> datetime:

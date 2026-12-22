@@ -1,5 +1,4 @@
-from datetime import UTC, datetime, timedelta
-from typing import Literal, cast
+from typing import cast
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, update
@@ -8,17 +7,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.infra.db.models import (
     PipelineAudioPartModel,
     PipelineChunkWorkModel,
-    PipelineEmbeddingBatchModel,
     PipelineRunModel,
     VideoModel,
 )
-from src.infra.db.pipeline_dispatch_unit_of_work import acquire_stage_lock
 from src.infra.db.pipeline_work_records import (
     PipelineRunRecord,
     RunStatus,
     WorkStatus,
     WorkTimestamps,
 )
+from src.infra.db.stage_publisher import StagePublisher, TransactionBoundPublisher
+from src.infra.queue.transactional_pgmq import TransactionalPGMQPublisher
 
 
 _PENDING = ("READY", "DISPATCHED")
@@ -38,7 +37,11 @@ class PipelineVideoNotDeletingError(RuntimeError):
 
 
 class PipelineWorkRepository:
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self, session_factory: async_sessionmaker[AsyncSession],
+        publisher: TransactionBoundPublisher | None = None,
+    ) -> None:
+        self._stages = StagePublisher(publisher or TransactionalPGMQPublisher())
         self._session_factory = session_factory
 
     async def create_pipeline_run(
@@ -50,16 +53,7 @@ class PipelineWorkRepository:
 
         async with self._session_factory() as session:
             async with session.begin():
-                video_status = await session.scalar(
-                    select(VideoModel.status)
-                    .where(VideoModel.id == normalized_video_id)
-                    .with_for_update()
-                )
-                if video_status is None:
-                    raise PipelineVideoNotFoundError(str(normalized_video_id))
-                if video_status == "DELETING":
-                    raise PipelineVideoDeletingError(str(normalized_video_id))
-
+                video = await self._lock_video(session, normalized_video_id)
                 await session.execute(
                     update(PipelineRunModel)
                     .where(
@@ -73,38 +67,21 @@ class PipelineWorkRepository:
                     )
                 )
 
-                model = PipelineRunModel(
-                    id=uuid4(),
-                    video_id=normalized_video_id,
-                    pipeline_version=pipeline_version,
-                    normalization_ready_at=func.now(),
-                )
-                session.add(model)
-                await session.flush()
-                await session.refresh(model)
-
-                return self._to_run_record(model)
+                return await self._create_and_publish(session, video, pipeline_version, uuid4())
 
     async def start_pipeline_run(
         self,
         video_id: UUID | str,
         pipeline_version: str,
+        *,
+        trace_id: UUID,
     ) -> PipelineRunRecord | None:
         """Create the first work-unit run, or reuse the active one on redelivery."""
         normalized_video_id = self._normalize_uuid(video_id)
 
         async with self._session_factory() as session:
             async with session.begin():
-                video = await session.scalar(
-                    select(VideoModel)
-                    .where(VideoModel.id == normalized_video_id)
-                    .with_for_update()
-                )
-                if video is None:
-                    raise PipelineVideoNotFoundError(str(normalized_video_id))
-                if video.status == "DELETING":
-                    raise PipelineVideoDeletingError(str(normalized_video_id))
-
+                video = await self._lock_video(session, normalized_video_id)
                 active_run = await session.scalar(
                     select(PipelineRunModel).where(
                         PipelineRunModel.video_id == normalized_video_id,
@@ -116,20 +93,37 @@ class PipelineWorkRepository:
                 if video.status in {"READY", "FAILED"}:
                     return None
 
-                video.status = "PROCESSING"
-                video.failed_stage = None
-                video.failure_code = None
-                video.failure_trace_id = None
-                model = PipelineRunModel(
-                    id=uuid4(),
-                    video_id=normalized_video_id,
-                    pipeline_version=pipeline_version,
-                    normalization_ready_at=func.now(),
-                )
-                session.add(model)
-                await session.flush()
-                await session.refresh(model)
-                return self._to_run_record(model)
+                return await self._create_and_publish(session, video, pipeline_version, trace_id)
+
+    @staticmethod
+    async def _lock_video(session: AsyncSession, video_id: UUID) -> VideoModel:
+        video = await session.get(VideoModel, video_id, with_for_update=True)
+        if video is None:
+            raise PipelineVideoNotFoundError(str(video_id))
+        if video.status == "DELETING":
+            raise PipelineVideoDeletingError(str(video_id))
+        return video
+
+    async def _create_and_publish(
+        self, session: AsyncSession, video: VideoModel, pipeline_version: str, trace_id: UUID,
+    ) -> PipelineRunRecord:
+        video.status = "PROCESSING"
+        video.failed_stage = None
+        video.failure_code = None
+        video.failure_trace_id = None
+        model = PipelineRunModel(
+            id=uuid4(),
+            video_id=video.id,
+            pipeline_version=pipeline_version,
+            normalization_ready_at=func.now(),
+            normalization_status="READY",
+            normalization_attempt_count=0,
+        )
+        session.add(model)
+        await self._stages.normalize(session, model, trace_id)
+        await session.flush()
+        await session.refresh(model)
+        return self._to_run_record(model)
 
     async def get_active_pipeline_run(
         self,
@@ -239,138 +233,6 @@ class PipelineWorkRepository:
         await session.flush()
         await cls._cancel_pending_audio_parts(session, [run.id], statuses=_UNFINISHED)
         await cls._cancel_pending_chunk_work(session, [run.id], statuses=_UNFINISHED)
-
-    async def recover_stale_dispatched_work(
-        self,
-        stage: Literal[
-            "NORMALIZE_VIDEO",
-            "TRANSCRIBE_PART",
-            "ENRICH_CHUNK",
-            "EMBED_BATCH",
-        ],
-        *,
-        visibility_timeout_sec: int,
-    ) -> int:
-        cutoff = datetime.now(UTC) - timedelta(seconds=visibility_timeout_sec)
-        async with self._session_factory() as session:
-            async with session.begin():
-                if stage == "NORMALIZE_VIDEO":
-                    return await self._recover_normalization(session, cutoff)
-                if stage == "TRANSCRIBE_PART":
-                    return await self._recover_audio_parts(session, cutoff)
-                if stage == "ENRICH_CHUNK":
-                    return await self._recover_enrichment(session, cutoff)
-                return await self._recover_embedding_batches(session, cutoff)
-
-    async def _recover_normalization(
-        self,
-        session: AsyncSession,
-        cutoff: datetime,
-    ) -> int:
-        result = await session.execute(
-            update(PipelineRunModel)
-            .where(
-                PipelineRunModel.is_active.is_(True),
-                PipelineRunModel.normalization_status == "DISPATCHED",
-                PipelineRunModel.normalization_dispatched_at <= cutoff,
-                PipelineRunModel.video_id.in_(
-                    select(VideoModel.id).where(VideoModel.status != "DELETING")
-                ),
-            )
-            .values(
-                normalization_status="READY",
-                normalization_message_id=None,
-                normalization_ready_at=func.now(),
-                updated_at=func.now(),
-            )
-        )
-        return int(result.rowcount or 0)
-
-    async def _recover_audio_parts(
-        self,
-        session: AsyncSession,
-        cutoff: datetime,
-    ) -> int:
-        result = await session.execute(
-            update(PipelineAudioPartModel)
-            .where(
-                PipelineAudioPartModel.status == "DISPATCHED",
-                PipelineAudioPartModel.dispatched_at <= cutoff,
-                PipelineAudioPartModel.pipeline_run_id.in_(self._recoverable_run_ids()),
-            )
-            .values(
-                status="READY",
-                message_id=None,
-                ready_at=func.now(),
-                updated_at=func.now(),
-            )
-        )
-        return int(result.rowcount or 0)
-
-    async def _recover_enrichment(
-        self,
-        session: AsyncSession,
-        cutoff: datetime,
-    ) -> int:
-        result = await session.execute(
-            update(PipelineChunkWorkModel)
-            .where(
-                PipelineChunkWorkModel.enrichment_status == "DISPATCHED",
-                PipelineChunkWorkModel.enrichment_dispatched_at <= cutoff,
-                PipelineChunkWorkModel.pipeline_run_id.in_(self._recoverable_run_ids()),
-            )
-            .values(
-                enrichment_status="READY",
-                enrichment_message_id=None,
-                enrichment_ready_at=func.now(),
-                updated_at=func.now(),
-            )
-        )
-        return int(result.rowcount or 0)
-
-    @staticmethod
-    def _recoverable_run_ids():
-        return select(PipelineRunModel.id).where(
-            PipelineRunModel.is_active.is_(True),
-            PipelineRunModel.video_id.in_(
-                select(VideoModel.id).where(VideoModel.status != "DELETING")
-            ),
-        )
-
-    async def _recover_embedding_batches(
-        self,
-        session: AsyncSession,
-        cutoff: datetime,
-    ) -> int:
-        await acquire_stage_lock(session, "EMBED_BATCH")
-        batch_ids = select(PipelineEmbeddingBatchModel.batch_id).where(
-            PipelineEmbeddingBatchModel.status == "DISPATCHED",
-            PipelineEmbeddingBatchModel.dispatched_at <= cutoff,
-        )
-        await session.execute(
-            update(PipelineChunkWorkModel)
-            .where(
-                PipelineChunkWorkModel.embedding_batch_id.in_(batch_ids),
-                PipelineChunkWorkModel.embedding_status == "DISPATCHED",
-                PipelineChunkWorkModel.pipeline_run_id.in_(self._recoverable_run_ids()),
-            )
-            .values(
-                embedding_status="READY",
-                embedding_ready_at=func.now(),
-                updated_at=func.now(),
-            )
-        )
-        result = await session.execute(
-            update(PipelineEmbeddingBatchModel)
-            .where(PipelineEmbeddingBatchModel.batch_id.in_(batch_ids))
-            .values(
-                status="READY",
-                message_id=None,
-                ready_at=func.now(),
-                updated_at=func.now(),
-            )
-        )
-        return int(result.rowcount or 0)
 
     @staticmethod
     async def _count_running_normalization(

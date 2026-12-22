@@ -12,7 +12,6 @@ from src.infra.db.video_repository import VideoRecord, VideoRepository
 from src.infra.media.youtube_downloader import DownloadError, YoutubeDownloader
 from src.infra.storage.client import StorageClient
 from src.services.failure_classifier import classify_pipeline_failure
-from src.services.pipeline_work_scheduler import PipelineWorkScheduler
 from src.utils.workdir import WorkdirManager
 
 
@@ -32,27 +31,23 @@ class StartPipelineUseCase:
         *,
         video_repository: VideoRepository,
         work_repository: PipelineWorkRepository,
-        scheduler: PipelineWorkScheduler,
         storage: StorageClient,
         youtube_downloader: YoutubeDownloader,
         workdirs: WorkdirManager,
         delete_video: DeleteVideo,
         pipeline_version: str,
-        normalization_capacity: int,
     ) -> None:
         self._videos = video_repository
         self._work = work_repository
-        self._scheduler = scheduler
         self._storage = storage
         self._youtube = youtube_downloader
         self._workdirs = workdirs
         self._delete_video = delete_video
         self._pipeline_version = pipeline_version
-        self._normalization_capacity = normalization_capacity
 
     async def execute(self, *, video_id: str, trace_id: str) -> StartPipelineResult:
         video = await self._videos.get_video(video_id)
-        if video is None:
+        if video is None or video.status in {"PROCESSING", "READY", "FAILED"}:
             return StartPipelineResult(action="skipped")
         if video.status == "DELETING":
             await self._delete_video.execute(video_ids=[video_id], trace_id=trace_id)
@@ -67,13 +62,19 @@ class StartPipelineUseCase:
                 failed_stage=failure.failed_stage,
                 failure_code=failure.failure_code,
                 failure_trace_id=trace_id,
+                expected_status=video.status,
             )
             if marked_failed:
                 return StartPipelineResult(action="failed")
+            current = await self._videos.get_video(video_id)
+            if current is None or current.status != "DELETING":
+                return StartPipelineResult(action="skipped")
             await self._delete_video.execute(video_ids=[video_id], trace_id=trace_id)
             return StartPipelineResult(action="deleting")
         try:
-            run = await self._work.start_pipeline_run(video.id, self._pipeline_version)
+            run = await self._work.start_pipeline_run(
+                video.id, self._pipeline_version, trace_id=UUID(trace_id),
+            )
         except PipelineVideoNotFoundError:
             return StartPipelineResult(action="skipped")
         except PipelineVideoDeletingError:
@@ -84,11 +85,6 @@ class StartPipelineUseCase:
 
         if run is None:
             return StartPipelineResult(action="skipped")
-        await self._scheduler.dispatch_ready_work(
-            "NORMALIZE_VIDEO",
-            self._normalization_capacity,
-            trace_id=UUID(trace_id),
-        )
         return StartPipelineResult(action="started", pipeline_run_id=run.id)
 
     async def _materialize_external_source(self, video: VideoRecord) -> bool:
