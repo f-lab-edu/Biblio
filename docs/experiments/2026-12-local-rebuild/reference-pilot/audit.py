@@ -1,11 +1,18 @@
 import json
 import sys
 from collections import Counter, defaultdict
-from pathlib import Path
 
 from generate import block
+from pilot_paths import artifact_path
 from prepare import digest, require, save
 from review import QIDS, read
+
+
+def check_prompts(root, folder, qid):
+    item = read(root / "inputs" / (qid + ".json"))
+    for video in item["videos"]:
+        for filename in ("create-1.json", "draft.json"):
+            require(block(video) in read(folder / filename)["prompt"], qid)
 
 
 def summarize(root):
@@ -14,10 +21,7 @@ def summarize(root):
     for qid in ["smoke", *QIDS]:
         folder = root / "generated" / qid
         if qid != "smoke":
-            item = read(root / "inputs" / (qid + ".json"))
-            for video in item["videos"]:
-                for filename in ("create-1.json", "draft.json"):
-                    require(block(video) in read(folder / filename)["prompt"], qid)
+            check_prompts(root, folder, qid)
         require((folder / "assigned.json").exists(), qid)
         for path in sorted(folder.glob("*.json")):
             record = read(path)
@@ -83,4 +87,4 @@ def audit(root):
 
 
 if __name__ == "__main__":
-    audit(Path(sys.argv[1]))
+    audit(artifact_path(sys.argv[1]))

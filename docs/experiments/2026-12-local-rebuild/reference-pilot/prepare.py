@@ -7,7 +7,8 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-BASE = Path("artifacts/eval-candidates/2026-12")
+from pilot_paths import BASE, artifact_path, component
+
 DUMP = BASE / "backup/app-20261211.dump"
 QUESTIONS = Path(__file__).resolve().parents[1] / "eval-set/questions.json"
 IDS = [
@@ -203,7 +204,9 @@ def prepare(root):
     checksums = {}
     for item in inputs:
         qid = item["qid"]
-        expected = 0 if qid[1:] in IDS[-5:] else 2 if qid in ("q022", "q111") else 1
+        expected = 2 if qid in ("q022", "q111") else 1
+        if qid[1:] in IDS[-5:]:
+            expected = 0
         require(len(item["videos"]) == expected, qid)
         path = root / "inputs" / (qid + ".json")
         save(path, item)
@@ -223,4 +226,4 @@ def prepare(root):
 
 
 if __name__ == "__main__":
-    prepare(BASE / "reference-pilot" / sys.argv[1])
+    prepare(artifact_path(BASE / "reference-pilot" / component(sys.argv[1])))

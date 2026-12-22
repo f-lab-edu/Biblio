@@ -3,10 +3,10 @@
 import json
 import sys
 from collections import defaultdict
-from pathlib import Path
 
 from combined import call, label, video_run
 from generate import invoke
+from pilot_paths import artifact_path, component
 from prepare import digest, require
 from review import read
 
@@ -48,11 +48,11 @@ def opus_request(root, out, stage, name, prompt, keys):
 def groups(root, manifest):
     videos = defaultdict(dict)
     for q, checksum in manifest["inputs"].items():
-        path = root / "inputs" / (q + ".json")
+        path = root / "inputs" / (component(q) + ".json")
         require(digest(path) == checksum, q)
         item = read(path)
         for v in item["videos"]:
-            videos[v["v"]][q] = (item["query"], v)
+            videos[component(v["v"])][q] = (item["query"], v)
     require(
         {k: len(g) for k, g in videos.items()}
         == {k: p["pairs"] for k, p in manifest["plan"].items()},
@@ -83,4 +83,4 @@ def run(pilot, root, mode):
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    run(artifact_path(sys.argv[1]), artifact_path(sys.argv[2]), sys.argv[3])

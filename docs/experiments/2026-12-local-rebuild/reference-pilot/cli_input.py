@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from generate import Nuggetizer, invoke, require
+from pilot_paths import artifact_path, component
 from prepare import digest, save
 
 DISABLE = [
@@ -64,25 +65,29 @@ def options(profile, out):
     return flags
 
 
+def parse_draft(raw, qid, source):
+    result = json.loads(raw)
+    require(result["status"] == "SUCCESS" and result["num_turns"] == 1, "draft")
+    reply = json.loads(
+        result["response"].strip().removeprefix("```json").removesuffix("```")
+    )
+    require(reply["done"] is True and reply["qid"] == qid, qid)
+    item = json.loads((source / "inputs" / (qid + ".json")).read_text())
+    for v, a in zip(item["videos"], reply["answers"], strict=True):
+        require(v["v"] == a["v"] and a["reference"].strip() and a["claims"], qid)
+        for c in a["claims"]:
+            require(
+                c["fact"]
+                and c["ids"]
+                and set(c["ids"]) <= {r[0] for r in v["rows"]},
+                qid,
+            )
+    return result["usage"], reply
+
+
 def parse(raw, stage, qid, source):
     if stage == "draft":
-        result = json.loads(raw)
-        require(result["status"] == "SUCCESS" and result["num_turns"] == 1, stage)
-        reply = json.loads(
-            result["response"].strip().removeprefix("```json").removesuffix("```")
-        )
-        require(reply["done"] is True and reply["qid"] == qid, qid)
-        item = json.loads((source / "inputs" / (qid + ".json")).read_text())
-        for v, a in zip(item["videos"], reply["answers"], strict=True):
-            require(v["v"] == a["v"] and a["reference"].strip() and a["claims"], qid)
-            for c in a["claims"]:
-                require(
-                    c["fact"]
-                    and c["ids"]
-                    and set(c["ids"]) <= {r[0] for r in v["rows"]},
-                    qid,
-                )
-        return result["usage"], reply
+        return parse_draft(raw, qid, source)
     events = list(map(json.loads, raw.splitlines()))
     require(events[-1]["type"] == "turn.completed", stage)
     messages = [e["item"] for e in events if e["type"] == "item.completed"]
@@ -114,13 +119,10 @@ def parse(raw, stage, qid, source):
 
 def replay(source, out, qid, stage, profile):
     folder = source / "generated" / qid
-    (path,) = folder.glob(
-        "draft.json"
-        if stage == "draft"
-        else stage + "-*-1.json"
-        if stage == "assign"
-        else stage + "-1.json"
+    pattern = {"draft": "draft.json", "assign": "assign-*-1.json"}.get(
+        stage, stage + "-1.json"
     )
+    (path,) = folder.glob(pattern)
     hashes = json.loads((source / "generation.json").read_text())["hashes"]
     require(digest(path) == hashes[str(path.relative_to(source))], path)
     record = json.loads(path.read_text())
@@ -138,7 +140,7 @@ def replay(source, out, qid, stage, profile):
 
 
 if __name__ == "__main__":
-    source, out = map(Path, sys.argv[1:3])
+    source, out = map(artifact_path, sys.argv[1:3])
     out.mkdir(exist_ok=True)
     for spec in sys.argv[3:]:
-        replay(source, out, *spec.split(":"))
+        replay(source, out, *map(component, spec.split(":")))

@@ -4,14 +4,15 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from uuid import UUID
 
 import tiktoken
 from nuggetizer.core.types import Document, Query, Request
 from nuggetizer.models.nuggetizer import Nuggetizer
-from prepare import IDS, digest, require, save
 from src.services.prompt_builder import ContextBlock, build_user_prompt
+
+from pilot_paths import artifact_path
+from prepare import IDS, digest, require, save
 
 MODEL = "gpt-6.2-astra"
 ENC = tiktoken.get_encoding("o200k_base")
@@ -80,6 +81,7 @@ class Cli:
         self.failed = False
 
     def run(self, prompt, temperature):
+        del temperature  # Nuggetizer passes this argument, but the CLI uses its own settings.
         self.calls += 1
         require(not self.failed and self.calls <= 3, self.stage)
         self.failed = True
@@ -258,7 +260,7 @@ def run(root, qid):
     else:
         path = root / "inputs" / (qid + ".json")
         require(
-            qid[1:] in IDS[:25]
+            qid.startswith("q") and qid[1:] in IDS[:25]
             and digest(path)
             == json.loads((root / "manifest.json").read_text())["inputs"][qid],
             qid,
@@ -268,5 +270,6 @@ def run(root, qid):
 
 
 if __name__ == "__main__":
+    root = artifact_path(sys.argv[1])
     with ThreadPoolExecutor(3) as pool:
-        list(pool.map(lambda q: run(Path(sys.argv[1]), q), sys.argv[2:]))
+        list(pool.map(lambda q: run(root, q), sys.argv[2:]))

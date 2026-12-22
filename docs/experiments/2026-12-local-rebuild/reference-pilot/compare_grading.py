@@ -4,8 +4,8 @@ import json
 import sys
 from collections import Counter
 from itertools import combinations
-from pathlib import Path
 
+from pilot_paths import artifact_path, descendant, output_path
 from prepare import digest, require, save
 
 RATERS = ("human", "a", "b")
@@ -50,7 +50,7 @@ def compare_field(human, workers, qid, field, counters):
 def compare(root):
     manifest = json.loads((root / "manifest.json").read_text())
     for name, expected in manifest["outputs"].items():
-        require(digest(root / name) == expected, name)
+        require(digest(descendant(root, name)) == expected, name)
     human = json.loads((root / "human_reviewed.json").read_text())["items"]
     labels = manifest["labels"]
     paths = {k: root / k / "initial.jsonl" for k in RATERS[1:]}
@@ -73,4 +73,4 @@ def compare(root):
 
 
 if __name__ == "__main__":
-    save(Path(sys.argv[2]), compare(Path(sys.argv[1])))
+    save(output_path(sys.argv[2]), compare(artifact_path(sys.argv[1])))

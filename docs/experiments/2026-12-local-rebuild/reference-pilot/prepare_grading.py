@@ -6,6 +6,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from pilot_paths import artifact_path
 from prepare import IDS, QUESTIONS, digest, require, save
 
 BASE = QUESTIONS.parents[1]
@@ -17,24 +18,25 @@ REVIEWS = QUESTIONS.with_name("reference_review_full.json")
 RUBRIC = BASE / "2026-12-11-답변-품질-채점-기준.md"
 GUIDE = Path(__file__).with_name("grading.md")
 QIDS = ["q" + number for number in IDS]
+FAITHFULNESS = "근거충실도"
 LABELS = {
     "정답일치": ["맞음", "일부", "틀림", "해당없음"],
-    "근거충실도": ["충실", "일부없음", "많이없음", "해당없음"],
+    FAITHFULNESS: ["충실", "일부없음", "많이없음", "해당없음"],
     "거절": ["answered", "partial", "refused"],
 }
 EXCEPTIONS = {
-    ("q060", "근거충실도", "일부 없음"): "일부없음",
+    ("q060", FAITHFULNESS, "일부 없음"): "일부없음",
     ("q103", "정답일치", "틀림 or 해당없음?"): None,
-    ("q121", "근거충실도", "충실 -> 정답일치 여부와 상반됨: 메모참고할것"): "충실",
+    ("q121", FAITHFULNESS, "충실 -> 정답일치 여부와 상반됨: 메모참고할것"): "충실",
     ("q153", "정답일치", "맞음(살짝 ref와의 차이: 메모참조)"): "맞음",
 }
 
 
 def human_rows():
-    sections = re.split(r"^## (q\d{3}) · ", HUMAN.read_text(), flags=re.M)
+    sections = re.split(r"^## (q\d{3}) · ", HUMAN.read_text(), flags=re.MULTILINE)
     require(sections[1::2] == QIDS, "human sample")
     for qid, section in zip(QIDS, sections[2::2], strict=True):
-        blocks = re.findall(r"^정답일치:.*?^메모:.*?(?=^```)", section, re.M | re.S)
+        blocks = re.findall(r"(^정답일치:.*?^메모:.*?)^```", section, re.MULTILINE | re.DOTALL)
         require(len(blocks) == 1, qid)
         raw = blocks[0]
         normalized = {}
@@ -134,4 +136,4 @@ def main(root):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(artifact_path(sys.argv[1]))

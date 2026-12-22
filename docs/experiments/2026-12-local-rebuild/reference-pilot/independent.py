@@ -6,6 +6,7 @@ from pathlib import Path
 
 from cli_input import parse
 from generate import ENC, block, invoke
+from pilot_paths import artifact_path, descendant
 from prepare import digest, require, save
 from review import read
 
@@ -14,7 +15,7 @@ PAIR = ["q088", "q090"]
 
 
 def checked(root, rel):
-    path = root / rel
+    path = descendant(root, rel)
     require(digest(path) == read(root / "generation.json")["hashes"][str(rel)], rel)
     return path
 
@@ -220,6 +221,15 @@ def summarize(out):
     print(json.dumps(summary, indent=2))
 
 
+def measure_drafts(root, out, mode):
+    for q in ("q088", "q135"):
+        if mode == "expand":
+            result = read(out / "span" / q / "draft.result.json")
+            if not result["reply"][q]["answers"][0]["issues"]:
+                continue
+        measure(root, out, mode, "draft", [q])
+
+
 def main(root, out, mode):
     out.mkdir(exist_ok=True)
     if mode == "summary":
@@ -232,17 +242,11 @@ def main(root, out, mode):
     elif mode == "video":
         for stage in ("draft", "create"):
             measure(root, out, mode, stage, PAIR)
-    elif mode == "expand":
-        for q in ("q088", "q135"):
-            result = read(out / "span" / q / "draft.result.json")
-            if result["reply"][q]["answers"][0]["issues"]:
-                measure(root, out, mode, "draft", [q])
-    elif mode in ("full", "span", "window"):
-        for q in ("q088", "q135"):
-            measure(root, out, mode, "draft", [q])
+    elif mode in ("expand", "full", "span", "window"):
+        measure_drafts(root, out, mode)
     else:
         raise ValueError(mode)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    main(artifact_path(sys.argv[1]), artifact_path(sys.argv[2]), sys.argv[3])

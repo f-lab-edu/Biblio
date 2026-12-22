@@ -3,8 +3,8 @@
 import sys
 from collections import defaultdict
 from datetime import UTC, datetime
-from pathlib import Path
 
+from pilot_paths import artifact_path
 from prepare import (
     BASE,
     DUMP,
@@ -107,4 +107,4 @@ def prepare(pilot, root):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]), Path(sys.argv[2]))
+    prepare(artifact_path(sys.argv[1]), artifact_path(sys.argv[2]))

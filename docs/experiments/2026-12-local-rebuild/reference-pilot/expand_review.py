@@ -2,10 +2,10 @@
 
 import json
 import sys
-from pathlib import Path
 
 from combined import predictions
 from expand_generate import groups
+from pilot_paths import artifact_path
 from prepare import require, save
 from review import SECOND, check, read
 
@@ -83,4 +83,4 @@ def run(root, mode):
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]), sys.argv[2])
+    run(artifact_path(sys.argv[1]), sys.argv[2])

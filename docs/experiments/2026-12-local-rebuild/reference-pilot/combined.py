@@ -7,8 +7,6 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import batched
 from pathlib import Path
 
-from generate import RULE, UUID, ContextBlock, block, build_user_prompt, invoke
-from independent import batch_prompt, checked, original, usage, validate
 from nuggetizer.core.types import Document, Nugget, Query, Request, ScoredNugget
 from nuggetizer.models.nuggetizer import Nuggetizer
 from nuggetizer.prompts import (
@@ -16,14 +14,21 @@ from nuggetizer.prompts import (
     create_nugget_prompt,
     create_score_prompt,
 )
+
+from generate import RULE, UUID, ContextBlock, block, build_user_prompt, invoke
+from independent import batch_prompt, checked, original, usage, validate
+from pilot_paths import artifact_path, component
 from prepare import digest, require, save
 from review import QIDS, read
+
+JSON_SUFFIX = ".json"
+PARSED_SUFFIX = ".parsed.json"
 
 
 def groups(root):
     videos = defaultdict(dict)
     for q in QIDS:
-        item = read(checked(root, Path("inputs") / (q + ".json")))
+        item = read(checked(root, Path("inputs") / (q + JSON_SUFFIX)))
         for v in item["videos"]:
             videos[v["v"]][q] = (item["query"], v)
     require(len(videos) == 18 and sum(map(len, videos.values())) == 27, "scope")
@@ -68,7 +73,7 @@ def video_prompt(stage, items, root):
 
 
 def call(root, out, stage, name, prompt, keys):
-    path = out / stage / (name + ".json")
+    path = out / stage / (name + JSON_SUFFIX)
     path.parent.mkdir(exist_ok=True, parents=True)
     args = list(original(root, "q088", stage)["argv"])
     if stage == "draft":
@@ -89,7 +94,7 @@ def call(root, out, stage, name, prompt, keys):
 
 def video_run(root, out, stage, entry, request=call):
     name, items = entry
-    path = out / stage / (name + ".parsed.json")
+    path = out / stage / (name + PARSED_SUFFIX)
     if path.exists():
         return
     result = request(root, out, stage, name, video_prompt(stage, items, root), list(items))
@@ -129,8 +134,8 @@ def run_videos(root, out, stage):
 def label_tasks(root, out, stage, videos=None):
     tasks = {}
     for name, items in (videos if videos is not None else groups(root)).items():
-        created = read(out / "create" / (name + ".parsed.json"))
-        drafts = read(out / "draft" / (name + ".parsed.json"))
+        created = read(out / "create" / (name + PARSED_SUFFIX))
+        drafts = read(out / "draft" / (name + PARSED_SUFFIX))
         for q, (query, _) in items.items():
             key = q + "@" + name
             facts = created[q]
@@ -157,7 +162,7 @@ def label_tasks(root, out, stage, videos=None):
 
 
 def label(root, out, stage, videos=None):
-    if (out / (stage + ".json")).exists():
+    if (out / (stage + JSON_SUFFIX)).exists():
         return
     tasks = label_tasks(root, out, stage, videos)
     labels = {}
@@ -169,7 +174,7 @@ def label(root, out, stage, videos=None):
             require(len(value) == tasks[key]["size"], key)
         labels.update(result)
     require(labels.keys() == tasks.keys(), stage)
-    save(out / (stage + ".json"), labels)
+    save(out / (stage + JSON_SUFFIX), labels)
 
 
 def evidence_audit(root, out):
@@ -185,11 +190,12 @@ def evidence_audit(root, out):
     for item in read(review)["items"]:
         if item["status"] not in ("keep", "revise"):
             continue
-        q = item["qid"]
+        q = component(item["qid"])
+        require(q in QIDS, q)
         first = read(checked(root, Path("generated") / q / "answer.json"))
         for v in item["variants"]:
-            name = v["v"]
-            second = read(out / "draft" / (name + ".parsed.json"))[q]
+            name = component(v["v"])
+            second = read(out / "draft" / (name + PARSED_SUFFIX))[q]
             required = {
                 e["index"] for f in v["facts"] if f["required"] for e in f["evidence"]
             }
@@ -207,7 +213,7 @@ def predictions(root, out, videos=None):
     assigned = read(out / "assign.json")
     rows = {}
     for name, items in (videos if videos is not None else groups(root)).items():
-        created = read(out / "create" / (name + ".parsed.json"))
+        created = read(out / "create" / (name + PARSED_SUFFIX))
         for q in items:
             key = q + "@" + name
             rows[key] = [
@@ -261,7 +267,7 @@ def report(root, out):
         records = [
             read(p)
             for p in (out / stage).glob("*.json")
-            if not p.name.endswith(".parsed.json")
+            if not p.name.endswith(PARSED_SUFFIX)
         ]
         if not records:
             continue
@@ -310,4 +316,4 @@ def main(root, out, mode):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    main(artifact_path(sys.argv[1]), artifact_path(sys.argv[2]), sys.argv[3])
